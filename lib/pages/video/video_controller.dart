@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart' show WidgetsBinding, AppLifecycleState, Ap
 import 'package:kazumi/services/network/metered_network_service.dart';
 import 'package:kazumi/services/video_source/direct_video.dart';
 import 'package:kazumi/services/video_source/next_episode_hint.dart';
+import 'package:kazumi/services/video_source/source_probe_queue.dart';
 import 'package:kazumi/services/platform/webview_feature_service.dart';
 import 'package:kazumi/services/player/playback_startup.dart';
 import 'package:kazumi/services/player/resume_target.dart';
@@ -808,6 +809,7 @@ abstract class _VideoPageController with Store implements Disposable {
           : bangumiItem.name,
     );
 
+    final startup = Stopwatch()..start();
     final initialized = await playerController.init(params);
     if (session.isStale) throw const VideoSourceCancelledException();
     if (!initialized) throw const PlaybackOpenException();
@@ -817,6 +819,11 @@ abstract class _VideoPageController with Store implements Disposable {
       final outcome = await playback.waitForPlaybackStart();
       if (session.isStale || outcome == StartupResult.cancelled) {
         throw const VideoSourceCancelledException();
+      }
+      if (!GStorage.getSetting(SettingsKeys.privateMode) &&
+          (outcome == StartupResult.rendered || outcome == StartupResult.advancing)) {
+        sourceHealth.record(currentPlugin.name,
+            ProbeState(ProbePhase.ready, elapsed: startup.elapsed));
       }
       KazumiLogger().i(
         'PlaybackStart: plugin=${currentPlugin.name} road=${road + 1} '

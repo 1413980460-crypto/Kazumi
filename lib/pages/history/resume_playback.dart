@@ -42,6 +42,8 @@ Future<OnlineVideoPlaybackArgs?> recoverResume(
   if (!mode.automatic || !plugins.any((p) => p.name != original)) return null;
 
   final cancel = RuleCancelToken();
+  final progress = ValueNotifier<ResumeStatus>(
+      (total: 0, searched: 0, testing: 0, starting: 0));
   void stop() {
     if (!cancel.isCancelled) cancel.cancel();
     task.cancel();
@@ -53,13 +55,36 @@ Future<OnlineVideoPlaybackArgs?> recoverResume(
   MeteredNetworkService.transport.addListener(stop);
   try {
     final args = await task.loading(
-      message: '$original 未能播放，正在验证 $label 的备用源',
+      builder: (context) => ValueListenableBuilder<ResumeStatus>(
+        valueListenable: progress,
+        builder: (context, state, _) => AlertDialog(
+          title: const Text('正在自动换源'),
+          content: Column(mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('$original 暂时不可用，正在找 $label'),
+              const SizedBox(height: 18),
+              const LinearProgressIndicator(),
+              const SizedBox(height: 12),
+              Text('已检索 ${state.searched}/${state.total} 个来源'),
+              if (state.testing > 0)
+                Text('验证中 ${state.testing} 路 · 等待首帧 ${state.starting} 路'),
+              const SizedBox(height: 8),
+              const Text('找到可播放的同一集后自动继续'),
+            ]),
+          actions: [
+            TextButton(onPressed: task.cancel, child: const Text('取消')),
+          ],
+        ),
+      ),
       barrierDismissible: true,
       onCancel: cancel.cancel,
       action: () => ResumeRecovery().find(
         show: show, original: original, label: label,
         offset: GStorage.getSetting(SettingsKeys.playResume) ? offset : 0,
         plugins: plugins, cancel: cancel, mode: mode, network: network,
+        onProgress: (state) {
+          if (!cancel.isCancelled) progress.value = state;
+        },
         previouslyPlayed: {
           for (final item in inject<HistoryController>().histories)
             if (item.bangumiItem.id == show.id && item.entryKind == HistoryEntryKind.online &&
@@ -80,6 +105,7 @@ Future<OnlineVideoPlaybackArgs?> recoverResume(
     lifecycle.dispose();
     MeteredNetworkService.transport.removeListener(stop);
     if (!cancel.isCancelled) cancel.cancel();
+    progress.dispose();
   }
 }
 

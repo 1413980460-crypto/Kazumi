@@ -153,7 +153,7 @@ void main() {
         return p.name == 'works' ? _ready(p, label: 'SP08') : _ready(p, page: '/stale');
       }));
     expect(await run(service, mode: ProbeMode.batch), isNull);
-    expect(attempted, 3);
+    expect(attempted, 4);
   });
 
   test('cancel during search stops in-flight work and ignores late results', () async {
@@ -189,7 +189,7 @@ void main() {
     pending.complete(const ProbeState(ProbePhase.stopped));
   });
 
-  test('only four sites, with healthy sources first, and no duplicate plugins', () async {
+  test('healthy sources first without suppressing later rules or retrying the original', () async {
     final queried = <String>[];
     final health = SourceHealth()..record('fifth',_ready(sites.last))
         ..record('slow', const ProbeState(ProbePhase.failed));
@@ -197,6 +197,36 @@ void main() {
       queried.add(p.name);
       return [];
     }), plugins: [...sites, sites.last]);
-    expect(queried, ['fifth','works','other','fourth']);
+    expect(queried, ['fifth','works','other','fourth','slow']);
   });
+
+  for (final mode in [ProbeMode.standard, ProbeMode.batch]) {
+    test('a verified match beyond the first batch wins in ${mode.name} mode', () async {
+      final queue = [for (var i = 0; i < 11; i++) _plugin('slow$i'), _plugin('AGE')];
+      final status = <ResumeStatus>[];
+      var running = 0;
+      var peak = 0;
+      final result = await ResumeRecovery(health: SourceHealth(),
+        search: (p, q, token) async {
+          running++;
+          if (peak < running) peak = running;
+          await Future<void>.delayed(const Duration(milliseconds: 1));
+          running--;
+          return p.name == 'AGE' ? _matches : <SearchItem>[];
+        },
+        probe: (p, src, label, offset, verified) => _Task(() async {
+          verified(_video);
+          return _ready(p);
+        }),
+      ).find(show: _show, original: 'cyfz', label: '第8集', offset: 147,
+          plugins: queue, cancel: RuleCancelToken(), mode: mode, network: 'wifi',
+          onProgress: status.add);
+      expect(peak, mode.limit);
+      expect(result?.plugin.name, 'AGE');
+      expect(result?.resume?.offset, 147);
+      expect(status.last.total, 12);
+      expect(status.last.searched, 12);
+      expect(status.last.testing, 1);
+    });
+  }
 }
