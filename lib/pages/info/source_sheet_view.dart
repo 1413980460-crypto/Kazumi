@@ -39,6 +39,7 @@ class _SourceSheetView extends StatefulWidget {
   const _SourceSheetView({
     required this.keyword,
     required this.groups,
+    required this.episodeLabel,
     required this.firstResultSource,
     required this.onSourceSearch,
     required this.onSourceAliasSearch,
@@ -52,6 +53,7 @@ class _SourceSheetView extends StatefulWidget {
 
   final String keyword;
   final List<_SourceSearchGroup> groups;
+  final String? episodeLabel;
   final String? firstResultSource;
   final ValueChanged<String> onSourceSearch;
   final ValueChanged<String> onSourceAliasSearch;
@@ -59,7 +61,7 @@ class _SourceSheetView extends StatefulWidget {
   final ValueChanged<String> onVerify;
   final ValueChanged<String> onOpenBrowser;
   final Plugin Function(String) pluginFor;
-  final void Function(String sourceName, SearchItem result, String? testedPage)
+  final void Function(String sourceName, SearchItem result, ProbeState? probe)
       onPlay;
   final VoidCallback onClose;
 
@@ -78,6 +80,7 @@ class _SourceSheetViewState extends State<_SourceSheetView>
     final next = MeteredNetworkService.transport.value;
     if (!mounted || _network == next) return;
     _network = next;
+    _order = null;
     _probes.changeNetwork(_currentMode);
   }
 
@@ -89,7 +92,7 @@ class _SourceSheetViewState extends State<_SourceSheetView>
   }
 
   late final _probes = SourceProbeQueue(
-    (key) => SourceProbe.forResult(widget.pluginFor(key.name), key.src),
+    (key) => SourceProbe.forResult(widget.pluginFor(key.name), key.src, episodeLabel: widget.episodeLabel),
     () {
       if (mounted) setState(() {});
     },
@@ -107,6 +110,35 @@ class _SourceSheetViewState extends State<_SourceSheetView>
         state == AppLifecycleState.detached) {
       _probes.stop();
     }
+  }
+
+  List<String>? _order;
+
+  void _rank() {
+    if (_order != null) {
+      setState(() => _order = null);
+      return;
+    }
+    // Sort once on request. New measurements must not move the row under a finger.
+    final now = DateTime.now();
+    double score(_SourceSearchGroup group) {
+      if (!group.hasResults) return double.infinity;
+      final probe = _probes[group.target];
+      if (probe == null || probe.freshPage(now) == null || probe.elapsed == null) {
+        return double.maxFinite;
+      }
+      return sourceHealth.score(group.name, probe.elapsed!);
+    }
+    final groups = widget.groups.indexed.toList();
+    groups.sort((a,b) {
+      final cmp = score(a.$2).compareTo(score(b.$2));
+      return cmp != 0 ? cmp : a.$1.compareTo(b.$1);
+    });
+    setState(() {
+      _order = [for (final entry in groups) entry.$2.name];
+      if (groups.isNotEmpty) _display[groups.first.$2.name] = _SourceDisplay.preview;
+    });
+    if (_scrollController.hasClients) _scrollController.jumpTo(0);
   }
 
   final _scrollController = ScrollController();
@@ -181,6 +213,9 @@ class _SourceSheetViewState extends State<_SourceSheetView>
 
   @override
   Widget build(BuildContext context) {
+    final groups = [...widget.groups];
+    final order = _order;
+    if (order != null) groups.sort((a,b) => order.indexOf(a.name).compareTo(order.indexOf(b.name)));
     final pending = widget.groups.where((group) => group.isSearching).length;
     final resultCount = widget.groups
         .where((group) => group.hasResults)
@@ -212,14 +247,14 @@ class _SourceSheetViewState extends State<_SourceSheetView>
                   SliverPadding(
                     padding: const EdgeInsets.symmetric(horizontal: 24),
                     sliver: SliverList.builder(
-                      itemCount: widget.groups.length,
+                      itemCount: groups.length,
                       findChildIndexCallback: (key) {
-                        final index = widget.groups
+                        final index = groups
                             .indexWhere((group) => ValueKey(group.name) == key);
                         return index < 0 ? null : index;
                       },
                       itemBuilder: (context, index) {
-                        final group = widget.groups[index];
+                        final group = groups[index];
                         return Padding(
                           key: ValueKey(group.name),
                           padding: const EdgeInsets.only(bottom: 12),
@@ -296,6 +331,14 @@ class _SourceSheetViewState extends State<_SourceSheetView>
                   ),
                 ),
               ),
+              if (_probes.ready > 0 || _order != null)
+                IconButton(
+                  tooltip: _order == null ? '按首帧和近期成功率排序' : '恢复原顺序',
+                  isSelected: _order != null,
+                  icon: const Icon(Icons.sort_rounded, size: 20),
+                  selectedIcon: const Icon(Icons.undo_rounded, size: 20),
+                  onPressed: _rank,
+                ),
               if (!offline)
                 if (manual && !running)
                   _measureAllMenu()
@@ -312,7 +355,8 @@ class _SourceSheetViewState extends State<_SourceSheetView>
             Text('静音测首帧 · $progress'
                 '${_probes.queued > 0 ? " · ${_probes.queued} 个排队" : ""}',
                 style: theme.textTheme.labelLarge),
-          Text('每源首条结果的第 1 集 · 消耗流量',
+          Text('每源首条结果 · ${widget.episodeLabel ?? '第 1 集'} · 消耗流量',
+              maxLines: 1, overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant)),
         ],
@@ -414,6 +458,10 @@ class _SourceSheetViewState extends State<_SourceSheetView>
                               if (probe != null && probe.phase != ProbePhase.idle) ...[
                                 const SizedBox(height: 4),
                                 _buildProbeStatus(probe),
+                                if (!collapsed && sourceHealth.summary(group.name).isNotEmpty)
+                                  Text(sourceHealth.summary(group.name),
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: colors.onSurfaceVariant)) ,
                               ],
                             ],
                           ),
@@ -573,9 +621,7 @@ class _SourceSheetViewState extends State<_SourceSheetView>
       first: index == 0,
       last: group.results.length == 1,
       onTap: () {
-        final page = index == 0
-            ? _probes[group.target]?.freshPage(DateTime.now())
-            : null;
+        final page = index == 0 ? _probes[group.target] : null;
         _probes.stop();
         widget.onPlay(group.name, result, page);
       },

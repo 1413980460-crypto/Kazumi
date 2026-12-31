@@ -121,7 +121,7 @@ class _ProbeSettingsDialogState extends State<_ProbeSettingsDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              '打开「开始观看」时，静音测试各源首条结果的第 1 集，显示首帧耗时。',
+              '打开「开始观看」时，静音测试各源首条结果，优先匹配正在看或上次观看的集数。新番默认测第 1 集，点击排序可按首帧耗时和近期成功率排列。',
               style: theme.textTheme.bodyMedium,
             ),
             const SizedBox(height: 20),

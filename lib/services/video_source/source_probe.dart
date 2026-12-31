@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:kazumi/services/video_source/probe_playlist.dart';
 
 import 'package:kazumi/modules/roads/road_module.dart';
 import 'package:kazumi/plugins/plugins.dart';
@@ -23,20 +24,26 @@ final class SourceProbe implements ProbeTask {
     this._resolver,
     this._firstFrame,
     this._modern, {
+    this.owner,
+    this.episodeLabel,
     this.useLegacyParser = false,
     this.budget = const Duration(seconds: 55),
   });
 
-  factory SourceProbe.forResult(Plugin p, String src) => SourceProbe(
+  factory SourceProbe.forResult(Plugin p, String src, {String? episodeLabel}) => SourceProbe(
     p.name,
     p.baseUrl,
     (token) => p.queryChapterRoads(src, cancelToken: token),
     WebViewVideoSourceService(),
     (source, token) => probeFirstFrame(p, source, token),
     WebViewFeatureService.isDocumentStartScriptSupported,
+    owner: p,
+    episodeLabel: episodeLabel,
     useLegacyParser: p.useLegacyParser,
   );
 
+  final Object? owner;
+  final String? episodeLabel;
   final String name;
   final String baseUrl;
   final Future<List<Road>> Function(RuleCancelToken) _playlist;
@@ -66,6 +73,7 @@ final class SourceProbe implements ProbeTask {
       ProbePhase next, {
       String? problem,
       String? page,
+      ProbePlaylist? playlist,
       Duration? measured,
     }) => ProbeState(
       next,
@@ -73,6 +81,7 @@ final class SourceProbe implements ProbeTask {
       previous: previous,
       problem: problem,
       page: page,
+      playlist: playlist,
       elapsed: measured ?? (next == ProbePhase.failed ? clock.elapsed : null),
       finishedAt: next == ProbePhase.ready ? DateTime.now() : null,
     );
@@ -82,14 +91,19 @@ final class SourceProbe implements ProbeTask {
         _token,
       ).timeout(const Duration(seconds: 15));
       _check();
-      if (roads.isEmpty || roads.first.data.isEmpty) {
+      if (roads.isEmpty || (episodeLabel == null && roads.first.data.isEmpty)) {
         throw ChapterErrorException(name);
       }
+      final match = episodeLabel == null ? null : matchEpisode(roads, episodeLabel!);
+      if (episodeLabel != null && match == null) {
+        return state(ProbePhase.failed, problem: '未匹配本集');
+      }
+      final episode = match?.episode ?? 1;
       final initial = initialOnlineRoad(
         roads,
         baseUrl: baseUrl,
-        road: 0,
-        episode: 1,
+        road: match?.road ?? 0,
+        episode: episode,
         hasProgress: false,
         documentStart: _modern,
       );
@@ -97,7 +111,7 @@ final class SourceProbe implements ProbeTask {
         roads: roads,
         baseUrl: baseUrl,
         road: initial,
-        episode: 1,
+        episode: episode,
         preferSiteOrder: _modern,
         isActive: () => !_token.isCancelled,
         resolve: (index) async {
@@ -105,7 +119,7 @@ final class SourceProbe implements ProbeTask {
           previous = road;
           road = index;
           update(state(phase = ProbePhase.resolving));
-          final page = normalizeEpisodeUrl(baseUrl, roads[index].data.first);
+          final page = normalizeEpisodeUrl(baseUrl, roads[index].data[episode - 1]);
           if (!_webUrl(page)) throw const VideoSourceNotFoundException();
           final media = await _resolver.resolve(
             page,
@@ -122,6 +136,7 @@ final class SourceProbe implements ProbeTask {
             ProbePhase.ready,
             page: page,
             measured: beforeOpen + toFrame,
+            playlist: ProbePlaylist(roads, owner, episode, index),
           );
         },
       );

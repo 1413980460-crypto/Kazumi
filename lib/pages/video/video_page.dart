@@ -1,4 +1,9 @@
 import 'dart:async';
+import 'package:flutter_modular/flutter_modular.dart' show inject;
+import 'package:kazumi/pages/collect/collect_controller.dart';
+import 'package:kazumi/pages/info/info_controller.dart';
+import 'package:kazumi/pages/info/source_sheet.dart';
+import 'package:kazumi/services/video_source/probe_playlist.dart';
 import 'dart:io';
 import 'package:kazumi/services/platform/webview_feature_service.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -296,6 +301,62 @@ class _VideoPageState extends State<VideoPage>
     if (mounted) KazumiDialog.showToast(message: '无法打开浏览器');
   }
 
+  bool _choosingSource = false;
+  int _requestedOffset = 0;
+
+  Future<void> _switchSource() async {
+    final c = videoPageController;
+    if (_isExiting || _choosingSource || c.isOfflineMode || c.isPip ||
+        playerController.syncplay.hasSession || c.loading) return;
+    final selected = c.selectedEpisode;
+    final row = c.roadList.elementAtOrNull(selected.road);
+    if (row == null || selected.episode < 1) return;
+    final label = row.identifier.elementAtOrNull(selected.episode - 1)?.trim();
+    if (label == null || label.isEmpty) {
+      KazumiDialog.showToast(message: '缺少集数标记，请返回详情页选择来源');
+      return;
+    }
+    _choosingSource = true;
+    final resume = playerController.playback.playing;
+    final current = playerController.playback.playerPosition.inSeconds;
+    final offset = current > 0 ? current : _requestedOffset;
+    var changed = false;
+    try {
+      if (resume) await playerController.pause();
+      if (!mounted || _isExiting) return;
+      final info = InfoController(inject<CollectController>())..bangumiItem = c.bangumiItem;
+      final args = await showAdaptiveBottomSheet<OnlineVideoPlaybackArgs>(
+        context: context,
+        maxHeightFactor: .92,
+        builder: (_) => SourceSheet(infoController: info, switchLabel: label),
+      );
+      if (args == null || !mounted || _isExiting || c.selectedEpisode != selected ||
+          c.isPip || playerController.syncplay.hasSession) return;
+      final preferred = args.testedPage == null ? null : args.roads.indexWhere(
+          (road) => road.data.any((url) =>
+              normalizeEpisodeUrl(args.plugin.baseUrl, url) == args.testedPage));
+      final target = matchEpisode(args.roads, label, preferredRoad: preferred);
+      if (target == null) {
+        KazumiDialog.showToast(message: '新来源无法准确匹配「$label」，已保留原来源');
+        return;
+      }
+      changed = true;
+      _closeSidePanel();
+      c.applyPlaybackArgs(args);
+      await changeEpisode(target.episode, currentRoad: target.road, offset: offset);
+      if (!mounted || _isExiting) return;
+      _revealCurrentEpisode();
+      if (c.errorMessage == null) KazumiDialog.showToast(message: '已切换到 ${args.plugin.name} · $label');
+    } finally {
+      _choosingSource = false;
+      if (resume && !changed && mounted && !_isExiting &&
+          c.selectedEpisode == selected && _route.isCurrent &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        await playerController.play();
+      }
+    }
+  }
+
   void _toggleDebugConsole() {
     setState(() {
       showDebugLog = !showDebugLog;
@@ -308,6 +369,7 @@ class _VideoPageState extends State<VideoPage>
       return;
     }
     setState(() {
+      _requestedOffset = offset;
       webviewLogLines.clear();
       showDebugLog = false;
     });
@@ -388,6 +450,7 @@ class _VideoPageState extends State<VideoPage>
                 ),
               ),
               tabs: _buildTabBody(),
+              details: _splitDetails(),
               sidePanel: VideoSidePanel(
                 key: _sidePanelKey,
                 fullscreen: videoPageController.isFullscreen,
@@ -402,6 +465,38 @@ class _VideoPageState extends State<VideoPage>
       }),
     );
   }
+
+  Widget _splitDetails() => Observer(builder: (_) {
+    final c = videoPageController;
+    final choice = c.selectedEpisode;
+    final episode = c.roadList.elementAtOrNull(choice.road)
+        ?.identifier.elementAtOrNull(choice.episode - 1);
+    final theme = Theme.of(context);
+    final offline = c.isOfflineMode;
+    final info = offline ? '本地缓存' : '${c.currentPlugin.name}  ·  线路 ${choice.road + 1}';
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(22, 18, 16, 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(c.title, maxLines: 2, overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 6),
+        Text('${episode ?? '第 ${choice.episode} 集'}  ·  $info',
+          maxLines: 2, overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+        const SizedBox(height: 14),
+        Wrap(spacing: 10, runSpacing: 8, children: [
+          if (!offline && !playerController.syncplay.hasSession)
+            FilledButton.tonalIcon(
+              onPressed: c.loading ? null : _switchSource,
+              icon: const Icon(Icons.swap_horiz_rounded, size: 19), label: const Text('换源看本集')),
+          OutlinedButton.icon(
+            onPressed: c.fullscreen.toggle,
+            icon: const Icon(Icons.fullscreen_rounded, size: 20),
+            label: const Text('全屏')),
+        ]),
+      ]),
+    );
+  });
 
   Widget _buildPlayerBody(VideoPlayerLayout layout) {
     final bool playerLoading = playerController.playback.loading;
@@ -422,9 +517,16 @@ class _VideoPageState extends State<VideoPage>
                       final choice = videoPageController.selectedEpisode;
                       return MediaErrorWidget(
                         onRetry: !videoPageController.isOfflineMode && Platform.isAndroid
-                            ? () => changeEpisode(choice.episode, currentRoad: choice.road)
+                            ? () => changeEpisode(choice.episode, currentRoad: choice.road, offset: _requestedOffset)
                             : null,
                         actions: [
+                          if (Platform.isAndroid && !videoPageController.isOfflineMode &&
+                              !playerController.syncplay.hasSession)
+                            TextButton.icon(
+                              onPressed: _switchSource,
+                              icon: const Icon(Icons.swap_horiz_rounded),
+                              label: const Text('换源看本集'),
+                            ),
                           if (page != null)
                             TextButton.icon(
                               onPressed: () => _openEpisodeSite(page),
@@ -615,6 +717,9 @@ class _VideoPageState extends State<VideoPage>
           PlayerContentTabs(
             controller: tabController,
             onEpisodesSelected: _revealCurrentEpisode,
+            onSwitchSource: Platform.isAndroid && !videoPageController.isOfflineMode &&
+                !playerController.syncplay.hasSession && !videoPageController.loading
+                ? _switchSource : null,
             onClose: onClose,
           ),
           Expanded(

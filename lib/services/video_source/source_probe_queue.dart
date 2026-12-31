@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:kazumi/services/video_source/probe_playlist.dart';
 
 /// One probe per source and search, always for the first visible result.
 typedef ProbeTarget = ({String name, String keyword, String src});
@@ -41,6 +42,7 @@ final class ProbeState {
     this.problem,
     this.page,
     this.finishedAt,
+    this.playlist,
   });
   final ProbePhase phase;
   final int? road;
@@ -49,6 +51,7 @@ final class ProbeState {
   final String? problem;
   final String? page;
   final DateTime? finishedAt;
+  final ProbePlaylist? playlist;
 
   bool get finished =>
       phase == ProbePhase.idle ||
@@ -97,6 +100,42 @@ abstract interface class ProbeTask {
   Future<ProbeState> run(void Function(ProbeState) update);
   void cancel();
 }
+
+/// A short, process-local window, with no titles, URLs or viewing history.
+class SourceHealth {
+  final _samples = <String, List<int?>>{};
+
+  void record(String source, ProbeState result) {
+    if (result.phase != ProbePhase.ready && result.phase != ProbePhase.failed) return;
+    if (result.problem == '未匹配本集') return;
+    if (!_samples.containsKey(source) && _samples.length >= 128) {
+      _samples.remove(_samples.keys.first);
+    }
+    final history = _samples.putIfAbsent(source, () => []);
+    history.add(result.phase == ProbePhase.ready ? result.elapsed?.inMilliseconds ?? 0 : null);
+    if (history.length > 10) history.removeAt(0);
+  }
+
+  String summary(String source) {
+    final samples = _samples[source];
+    if (samples == null || samples.length < 2) return '';
+    final ok = samples.whereType<int>().toList();
+    final mean = ok.isEmpty ? '' :
+        ' · 平均 ${(ok.reduce((a, b) => a + b) / ok.length / 1000).toStringAsFixed(1)} 秒';
+    final failures = samples.reversed.takeWhile((e) => e == null).length;
+    final tail = failures < 2 ? '' : ' · 连续 $failures 次失败';
+    return '近期 ${ok.length}/${samples.length} 次成功$mean$tail';
+  }
+
+  /// Weight recent failures, but rank only sources with a fresh first frame.
+  double score(String name, Duration elapsed) {
+    final samples = _samples[name] ?? const [];
+    final failed = samples.where((e) => e == null).length;
+    return elapsed.inMilliseconds + 3000 * failed / (samples.length + 2);
+  }
+}
+
+final sourceHealth = SourceHealth();
 
 class _Entry {
   ProbeState state = const ProbeState(ProbePhase.queued);
@@ -176,6 +215,7 @@ final class SourceProbeQueue {
           entry.state.finished) {
         return;
       }
+      sourceHealth.record(key.name, state);
       entry.state = state;
       _changed();
     }

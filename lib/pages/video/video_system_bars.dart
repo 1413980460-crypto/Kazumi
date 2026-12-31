@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:kazumi/pages/video/video_page_layout.dart';
 
 import 'package:flutter/widgets.dart';
 import 'package:kazumi/navigation.dart';
@@ -67,7 +68,7 @@ class _VideoSystemBarsState extends State<VideoSystemBars> with RouteAware {
           MediaQuery.orientationOf(context) == Orientation.landscape;
       unawaited(DisplayModeService.setSystemBarsHidden(
         owner: this,
-        hidden: widget.fullscreen || landscape,
+        hidden: widget.fullscreen || (landscape && !useSplitPlayer(context, MediaQuery.sizeOf(context))),
       ));
     }
   }

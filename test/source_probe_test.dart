@@ -335,6 +335,32 @@ void main() {
   late _Resolver resolver;
   setUp(() => resolver = _Resolver());
 
+  test('resume probes exactly one matching episode and reuses only the playlist', () async {
+    final owner = Object();
+    final playlist = Road(name: 'line', data: ['/1','/8'], identifier: ['01','第 08 话']);
+    var requests = 0;
+    final job = SourceProbe('demo',base, (_) async {
+      requests++;
+      return [playlist];
+    },resolver,(_,_) async => const Duration(milliseconds: 152),true,
+      episodeLabel: 'EP8', owner: owner);
+    final result = await job.run((_) {});
+    expect(resolver.urls, ['${base}8']);
+    expect(result.playlist!.reuse(owner, base, result.freshPage(DateTime.now()))!.single.data,
+        ['/1','/8']);
+    expect(requests,1);
+    expect(result.playlist!.reuse(owner,base,
+        result.freshPage(DateTime.now().add(const Duration(minutes: 3)))), isNull);
+  });
+  test('missing episode never silently probes the first one', () async {
+    final job = SourceProbe('demo',base,(_) async => roads,resolver,
+      (_,_) async => Duration.zero,true,episodeLabel:'12');
+    final result=await job.run((_) {});
+    expect(result.problem,'未匹配本集');
+    expect(resolver.urls,isEmpty);
+    expect(result.playlist,isNull);
+  });
+
   test(
     'an address alone is not success, the first frame must arrive',
     () async {

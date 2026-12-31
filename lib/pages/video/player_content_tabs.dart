@@ -9,11 +9,13 @@ class PlayerContentTabs extends StatelessWidget {
     required this.controller,
     required this.onEpisodesSelected,
     this.onClose,
+    this.onSwitchSource,
   });
 
   final TabController controller;
   final VoidCallback onEpisodesSelected;
   final VoidCallback? onClose;
+  final VoidCallback? onSwitchSource;
 
   @override
   Widget build(BuildContext context) {
@@ -43,6 +45,12 @@ class PlayerContentTabs extends StatelessWidget {
                     },
                   ),
                 ),
+                if (onSwitchSource != null)
+                  IconButton(
+                    tooltip: '换源看本集',
+                    onPressed: onSwitchSource,
+                    icon: const Icon(Icons.swap_horiz_rounded, size: 21),
+                  ),
                 if (hasClose) ...[
                   const SizedBox(width: 8),
                   IconButton.filledTonal(

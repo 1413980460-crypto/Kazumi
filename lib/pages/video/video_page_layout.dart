@@ -1,4 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:kazumi/bean/widget/tablet_layout.dart';
+
+bool useSplitPlayer(BuildContext context, Size window) =>
+    useTabletLayout(context) && window.width > window.height &&
+    window.width >= 760 && window.height >= 480;
 
 typedef VideoPlayerLayout = ({bool fillsWindow, bool hasSidePanel});
 
@@ -11,6 +16,7 @@ class VideoPageLayout extends StatelessWidget {
     required this.playerBuilder,
     required this.tabs,
     this.sidePanel,
+    this.details,
   });
 
   final bool fullscreen;
@@ -19,44 +25,58 @@ class VideoPageLayout extends StatelessWidget {
       playerBuilder;
   final Widget tabs;
   final Widget? sidePanel;
+  final Widget? details;
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, constraints) {
-      final fillsWindow =
-          fullscreen || isPip || constraints.maxWidth > constraints.maxHeight;
+      final split = !fullscreen && !isPip && useSplitPlayer(context, constraints.biggest);
+      final fillsWindow = fullscreen || isPip ||
+          (!split && constraints.maxWidth > constraints.maxHeight);
       final hasSidePanel = fillsWindow && !isPip && sidePanel != null;
       return SafeArea(
         top: !fillsWindow,
         bottom: !fillsWindow,
         left: !fillsWindow,
         right: !fillsWindow,
-        child: Stack(
-          alignment: Alignment.centerRight,
-          children: [
-            Column(
-              children: [
-                Flexible(
-                  flex: fillsWindow ? 1 : 0,
-                  child: SizedBox(
-                    height: fillsWindow ? double.infinity : null,
-                    width: double.infinity,
-                    child: AspectRatio(
-                      aspectRatio: 16 / 9,
-                      child: Builder(
-                          builder: (context) => playerBuilder(context, (
-                                fillsWindow: fillsWindow,
-                                hasSidePanel: hasSidePanel
-                              ))),
+        child: LayoutBuilder(builder: (context, bounds) {
+          final pane = split ? (bounds.maxWidth * .36).clamp(284.0, 384.0) : 0.0;
+          final width = bounds.maxWidth - pane;
+          final height = fillsWindow ? bounds.maxHeight :
+              (width * 9 / 16).clamp(0.0, bounds.maxHeight);
+          // Preserve both subtrees when folding, even when a different
+          // layout is selected. Recreating PlayerItem tears down its surface.
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              Positioned(
+                key: const ValueKey('video-surface'),
+                left: 0, top: 0, width: width, height: height,
+                child: Builder(builder: (context) => playerBuilder(context, (
+                  fillsWindow: fillsWindow, hasSidePanel: hasSidePanel))),
+              ),
+              if (split && details != null)
+                Positioned(
+                  left: 0, width: width, top: height, bottom: 0,
+                  child: details!,
+                ),
+              if (!fillsWindow)
+                Positioned(
+                  key: const ValueKey('video-tabs'),
+                  left: split ? width : 0, top: split ? 0 : height,
+                  right: 0, bottom: 0,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      border: split ? Border(left: BorderSide(
+                        color: Theme.of(context).colorScheme.outlineVariant)) : null,
                     ),
+                    child: tabs,
                   ),
                 ),
-                if (!fillsWindow) Expanded(child: tabs),
-              ],
-            ),
-            if (hasSidePanel) sidePanel!,
-          ],
-        ),
+              if (hasSidePanel) sidePanel!,
+            ],
+          );
+        }),
       );
     });
   }
