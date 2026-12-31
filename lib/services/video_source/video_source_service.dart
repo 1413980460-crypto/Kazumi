@@ -100,3 +100,13 @@ abstract class IVideoSourceService {
   /// 释放资源
   Future<void> dispose();
 }
+
+/// Only an exact main page or a previously observed media candidate.
+final class EpisodeHttpException implements Exception {
+  const EpisodeHttpException(this.status, {required this.media});
+  final int status;
+  final bool media;
+  String get description => '${media ? "视频请求" : "播放页"}返回 HTTP $status';
+  @override
+  String toString() => description;
+}

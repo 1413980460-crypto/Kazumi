@@ -1,3 +1,9 @@
+> 本分支用于发布 [Kazumi 折叠屏测试版 13](https://github.com/1413980460-crypto/Kazumi/releases/tag/v2.5.2-fold.13)，基于 [Predidit/Kazumi 2.5.2](https://github.com/Predidit/Kazumi/tree/6e894bedd02c73e99e92dfcc17101af613dbc485) 独立构建。仅提供 Android arm64 安装包，包名为 `com.predidit.kazumi.playlisttest`，可与官方版并存。
+>
+> 本版调整了折叠屏大屏布局，并加入来源首帧测速和超时换线。Wi-Fi 下默认最多同时测 8 个来源，移动数据下默认手动。自动测速会额外请求视频数据，可在播放器设置中关闭。
+>
+> 以下为上游项目介绍。官方的下载、签名和支持说明适用于上游发布的版本。
+
 <div align=center>
 
 <h1>Kazumi</h1>
@@ -159,9 +165,9 @@ A: 本项目编译需要良好的网络环境, 除了由 Google 托管的 Flutte
 
 ## 美术资源
 
-本项目图标来自 [Yuquanaaa](https://www.pixiv.net/users/66219277) 发表在 [Pixiv](https://www.pixiv.net/artworks/116666979) 上的作品。
+本测试版使用独立绘制的 K 字形播放图标。上游项目图标来自 [Yuquanaaa](https://www.pixiv.net/users/66219277) 发表在 [Pixiv](https://www.pixiv.net/artworks/116666979) 上的作品。
 
-此图标由其原作者 [Yuquanaaa](https://www.pixiv.net/users/66219277) 拥有版权。我们已获得原作者的授权和许可, 可以在本项目中使用这一图标。这一图标不是自由使用的, 未经原作者明确授权, 任何人不得擅自使用、复制、修改或分发这一图标。
+上游图标由其原作者 [Yuquanaaa](https://www.pixiv.net/users/66219277) 拥有版权。上游项目已获得原作者的授权和许可。未经原作者明确授权，任何人不得擅自使用、复制、修改或分发该图标。
 
 本项目内嵌字体为 [Mi Sans](https://hyperos.mi.com/font/zh/details/sc/) 字体, 由 [Xiaomi](https://www.mi.com/index.html) 开发和拥有版权。
 

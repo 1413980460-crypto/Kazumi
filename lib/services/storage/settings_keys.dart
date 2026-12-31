@@ -218,7 +218,7 @@ class SettingsKeys {
   );
   static const themeMode = SettingKey<String>(
     _SettingBoxKey.themeMode,
-    'system',
+    'dark',
     group: SettingGroup.theme,
   );
   static const themeColor = SettingKey<String>(
@@ -229,6 +229,16 @@ class SettingsKeys {
   static const privateMode = SettingKey<bool>(
     _SettingBoxKey.privateMode,
     false,
+    group: SettingGroup.player,
+  );
+  static const wifiSourceProbeMode = SettingKey<String>(
+    'wifiSourceProbeMode',
+    'batch',
+    group: SettingGroup.player,
+  );
+  static const mobileSourceProbeMode = SettingKey<String>(
+    'mobileSourceProbeMode',
+    'manual',
     group: SettingGroup.player,
   );
   static const autoPlay = SettingKey<bool>(
@@ -284,7 +294,7 @@ class SettingsKeys {
   // Unset modes inherit the old mirror switches (enabled by default).
   static const bangumiAcceleration = SettingKey<String>(
     'bangumiAcceleration',
-    '',
+    'direct',
     group: SettingGroup.proxy,
   );
   static const rulesMirror = SettingKey<String>(
@@ -619,6 +629,8 @@ class SettingsKeys {
     themeMode,
     themeColor,
     privateMode,
+    wifiSourceProbeMode,
+    mobileSourceProbeMode,
     autoPlay,
     autoPlayNext,
     playResume,

@@ -12,7 +12,7 @@ class MirrorSettingsStep extends StatelessWidget {
       shape: OnboardingIconShape.clover,
     ),
     title: '让连接更顺畅',
-    subtitle: '番剧信息、规则仓库与图片默认已开启加速，可按网络情况调整。',
+    subtitle: '可按网络情况调整加速设置。测试版建议将番剧条目加速设为直连。',
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

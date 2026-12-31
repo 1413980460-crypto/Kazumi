@@ -65,18 +65,56 @@ class ThemeProvider extends ChangeNotifier {
         : darkTheme;
   }
 
-  ThemeData _themeOf(Brightness brightness) => ThemeData(
-        useMaterial3: true,
-        fontFamily: GStorage.getSetting(SettingsKeys.useSystemFont)
-            ? null
-            : customAppFontFamily,
-        brightness: brightness,
-        colorScheme: (useDynamicColor ? systemScheme(brightness) : null) ??
-            ColorScheme.fromSeed(seedColor: seedColor, brightness: brightness),
-        progressIndicatorTheme: progressIndicatorTheme2024,
-        sliderTheme: sliderTheme2024,
-        pageTransitionsTheme: pageTransitionsTheme2024,
-      );
+  ThemeData _themeOf(Brightness brightness) {
+    final colors = (useDynamicColor ? systemScheme(brightness) : null) ??
+        kazumiScheme(seedColor, brightness);
+    final theme = ThemeData(
+      useMaterial3: true,
+      fontFamily: GStorage.getSetting(SettingsKeys.useSystemFont)
+          ? null
+          : customAppFontFamily,
+      brightness: brightness,
+      colorScheme: colors,
+      progressIndicatorTheme: progressIndicatorTheme2024,
+      sliderTheme: sliderTheme2024,
+      pageTransitionsTheme: pageTransitionsTheme2024,
+    );
+    final text = theme.textTheme;
+    return theme.copyWith(
+      textTheme: text.copyWith(
+        headlineMedium: text.headlineMedium?.copyWith(fontWeight: FontWeight.w700),
+        titleLarge: text.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+        titleMedium: text.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        elevation: 2,
+        backgroundColor: colors.primary,
+        foregroundColor: colors.onPrimary,
+        shape: const StadiumBorder(),
+      ),
+      appBarTheme: AppBarThemeData(
+        backgroundColor: colors.surface,
+        scrolledUnderElevation: 0,
+        surfaceTintColor: Colors.transparent,
+        titleTextStyle: text.titleLarge?.copyWith(
+          color: colors.onSurface, fontWeight: FontWeight.w700),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: colors.surface,
+        elevation: 0,
+        height: 68,
+        indicatorColor: colors.primaryContainer,
+        iconTheme: WidgetStateProperty.resolveWith((states) => IconThemeData(
+          color: states.contains(WidgetState.selected) ? colors.primary : colors.onSurfaceVariant,
+          size: 24,
+        )),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) => text.labelMedium!.copyWith(
+          color: states.contains(WidgetState.selected) ? colors.primary : colors.onSurfaceVariant,
+          fontWeight: states.contains(WidgetState.selected) ? FontWeight.bold : FontWeight.w500,
+        )),
+      ),
+    );
+  }
 
   Future<void> _loadSystemSchemes() async {
     try {

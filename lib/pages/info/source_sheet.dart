@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -21,12 +22,16 @@ import 'package:kazumi/pages/video/video_playback_args.dart';
 import 'package:kazumi/plugins/anti_crawler_config.dart';
 import 'package:kazumi/plugins/plugins.dart';
 import 'package:kazumi/plugins/plugins_controller.dart';
+import 'package:kazumi/request/core/network_exception.dart';
 import 'package:kazumi/services/logging/logger.dart';
 import 'package:kazumi/services/plugin/captcha_verification_service.dart';
 import 'package:kazumi/services/plugin/plugin_search_service.dart';
 import 'package:kazumi/services/plugin/rule_engine_models.dart'
     show RuleCancelToken;
-import 'package:kazumi/utils/device.dart';
+import 'package:kazumi/services/network/metered_network_service.dart';
+import 'package:kazumi/pages/settings/source_probe_settings.dart';
+import 'package:kazumi/services/video_source/source_probe.dart';
+import 'package:kazumi/services/video_source/source_probe_queue.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 part 'source_alias_dialog.dart';
@@ -119,14 +124,14 @@ class _SourceSheetState extends State<SourceSheet> with KazumiDialogOwner {
     if (mounted) KazumiDialog.showToast(message: '无法打开浏览器，请稍后重试');
   }
 
-  Future<void> _openSearchItem(String name, SearchItem searchItem) async {
+  Future<void> _openSearchItem(String name, SearchItem searchItem, String? testedPage) async {
     if (dialogs.isRunning) return;
     final plugin = _pluginFor(name);
     await dialogs.run((task) async {
       final cancelToken = RuleCancelToken();
       final roads = await task.loading(
         message: '正在获取播放列表',
-        barrierDismissible: isDesktop(),
+        barrierDismissible: true,
         onCancel: cancelToken.cancel,
         action: () =>
             plugin.queryChapterRoads(searchItem.src, cancelToken: cancelToken),
@@ -140,11 +145,25 @@ class _SourceSheetState extends State<SourceSheet> with KazumiDialogOwner {
               title: searchItem.name,
               src: searchItem.src,
               roads: roads,
+              testedPage: testedPage,
             ),
           ));
     }, onError: (error, stackTrace) {
       KazumiLogger().w('SourceSheet: failed to query playlist', error: error);
-      KazumiDialog.showToast(message: '未能获取播放列表，请重试或选择其他结果');
+      final cause = error is ChapterErrorException ? error.cause : error;
+      final message = switch (cause) {
+        NetworkException(type: NetworkExceptionType.connectionTimeout) =>
+          '连接 $name 超时，请重试或换源',
+        NetworkException(type: NetworkExceptionType.receiveTimeout) =>
+          '获取 $name 播放列表超时，请重试或换源',
+        NetworkException(type: NetworkExceptionType.connectionError) =>
+          '连接 $name 失败，请重试或换源',
+        NetworkException(statusCode: final int status) =>
+          '$name 返回 HTTP $status，未能获取播放列表',
+        null => '$name 未解析出播放线路，请检查规则或换源',
+        _ => '未能获取播放列表，请重试或选择其他结果',
+      };
+      KazumiDialog.showToast(message: message);
     });
   }
 
@@ -212,6 +231,7 @@ class _SourceSheetState extends State<SourceSheet> with KazumiDialogOwner {
             onVerify: (name) =>
                 _captchaFlow.start(_pluginFor(name), _keywordFor(name)),
             onOpenBrowser: _openInBrowser,
+            pluginFor: _pluginFor,
             onPlay: _openSearchItem,
             onClose: () => Navigator.of(context).pop(),
           );

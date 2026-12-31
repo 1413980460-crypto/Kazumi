@@ -14,6 +14,7 @@ abstract interface class RuleRequestExecutor {
     PreparedRuleRequest request,
     RuleExecutionConfig config, {
     CancelToken? cancelToken,
+    Duration? connectTimeout,
   });
 }
 
@@ -56,9 +57,7 @@ class RuleEngine {
       raw = await _executeRequest(
         request,
         config,
-        phase: 'search request',
-        wrapError: (error) =>
-            SearchErrorException(config.pluginName, cause: error),
+        isChapter: false,
         cancelToken: cancelToken,
       );
     } on SearchErrorException catch (error) {
@@ -148,9 +147,7 @@ class RuleEngine {
     final raw = await _executeRequest(
       request,
       config,
-      phase: 'chapter request',
-      wrapError: (error) =>
-          ChapterErrorException(config.pluginName, cause: error),
+      isChapter: true,
       cancelToken: cancelToken,
     );
     try {
@@ -183,11 +180,13 @@ class RuleEngine {
   Future<String> _executeRequest(
     PreparedRuleRequest request,
     RuleExecutionConfig config, {
-    required String phase,
-    required Object Function(Object error) wrapError,
+    required bool isChapter,
     CancelToken? cancelToken,
   }) async {
     try {
+      if (isChapter) {
+        return await _loadPlaylist(request, config, cancelToken);
+      }
       return await _requestExecutor.execute(
         request,
         config,
@@ -195,9 +194,74 @@ class RuleEngine {
       );
     } catch (error, stackTrace) {
       if (_isCancellation(error)) rethrow;
-      _logFailure(config, phase, error, stackTrace);
-      throw wrapError(error);
+      if (isChapter) {
+        _logFailure(config, 'chapter request', error, stackTrace);
+        throw ChapterErrorException(config.pluginName, cause: error);
+      }
+      _logFailure(config, 'search request', error, stackTrace);
+      throw SearchErrorException(config.pluginName, cause: error);
     }
+  }
+
+  // Dio times out gaps between response chunks. Bound the entire playlist
+  // fetch, including any retry, and cancel its I/O without cancelling the caller.
+  Future<String> _loadPlaylist(
+    PreparedRuleRequest request,
+    RuleExecutionConfig config,
+    CancelToken? caller,
+  ) async {
+    const deadline = Duration(seconds: 12);
+    // Leave time for a second connection without cutting short a healthy
+    // connection that is already receiving the page.
+    const firstConnect = Duration(seconds: 4);
+    const cancelled = NetworkException(
+      type: NetworkExceptionType.cancel,
+      message: '已取消获取播放列表',
+    );
+    if (caller?.isCancelled == true) throw cancelled;
+    final token = CancelToken();
+
+    Future<String> fetch() async {
+      if (request.method == 'GET') {
+        try {
+          return await _requestExecutor.execute(
+            request,
+            config,
+            cancelToken: token,
+            connectTimeout: firstConnect,
+          );
+        } on NetworkException catch (error) {
+          if (token.isCancelled || caller?.isCancelled == true) throw cancelled;
+          if (error.type != NetworkExceptionType.connectionTimeout &&
+              error.type != NetworkExceptionType.connectionError) {
+            rethrow;
+          }
+          if (_logFailures) {
+            KazumiLogger().w(
+              'Plugin: ${config.pluginName} chapter GET '
+              '${error.type.name}, retrying once',
+            );
+          }
+        }
+      }
+      return _requestExecutor.execute(request, config, cancelToken: token);
+    }
+
+    return Future.any<String>([
+      fetch(),
+      if (caller != null)
+        caller.whenCancel.then<String>((_) {
+          token.cancel();
+          throw cancelled;
+        }),
+    ]).timeout(deadline, onTimeout: () {
+      if (caller?.isCancelled == true) throw cancelled;
+      token.cancel();
+      throw const NetworkException(
+        type: NetworkExceptionType.receiveTimeout,
+        message: '获取播放列表超时',
+      );
+    });
   }
 
   bool _isCancellation(Object error) {
@@ -297,6 +361,7 @@ class _DefaultRuleRequestExecutor implements RuleRequestExecutor {
     PreparedRuleRequest request,
     RuleExecutionConfig config, {
     CancelToken? cancelToken,
+    Duration? connectTimeout,
   }) async {
     final cookieHeader = request.includeCookies
         ? await _cookieHeaderFor(config.pluginName, request.url)
@@ -332,6 +397,7 @@ class _DefaultRuleRequestExecutor implements RuleRequestExecutor {
     return PluginSiteClient.instance.requestText(
       request.url,
       method: request.method,
+      connectTimeout: connectTimeout,
       headers: headers,
       queryParameters: request.query,
       data: request.method == 'POST' ? request.body : null,

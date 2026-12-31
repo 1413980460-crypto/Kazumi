@@ -31,6 +31,8 @@ abstract class VideoWebviewController<T> {
   int offset = 0;
   bool isIframeLoaded = false;
   bool isVideoSourceLoaded = false;
+  void Function(int status)? onMissingPage;
+  int? rejectedMediaStatus;
 
   /// WebView initialization method.
   Future<void> init();

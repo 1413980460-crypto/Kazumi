@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:io';
+import 'package:kazumi/services/platform/webview_feature_service.dart';
+import 'package:kazumi/services/player/playback_startup.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:kazumi/modules/roads/road_module.dart';
 import 'package:kazumi/pages/video/video_playback_args.dart';
@@ -11,6 +14,7 @@ import 'package:kazumi/modules/history/history_module.dart';
 import 'package:kazumi/repositories/download_repository.dart';
 import 'package:kazumi/services/download/download_manager.dart';
 import 'package:kazumi/services/video_source/services.dart';
+import 'package:kazumi/services/video_source/road_fallback.dart';
 import 'package:kazumi/bean/dialog/dialog_helper.dart';
 import 'package:mobx/mobx.dart';
 import 'package:kazumi/services/logging/logger.dart';
@@ -459,13 +463,7 @@ abstract class _VideoPageController with Store implements Disposable {
 
     KazumiLogger()
         .i('VideoPageController: changed to ${resolvedEpisode.displayTitle}');
-    final urlItem = normalizeEpisodeUrl(
-      currentPlugin.baseUrl,
-      resolvedEpisode.pageUrl,
-    );
-
     await _resolveWithVideoSourceService(
-      urlItem,
       offset,
       resolvedEpisode: resolvedEpisode,
       session: session,
@@ -587,7 +585,6 @@ abstract class _VideoPageController with Store implements Disposable {
   }
 
   Future<void> _resolveWithVideoSourceService(
-    String url,
     int offset, {
     required EpisodeRef resolvedEpisode,
     required AsyncSession session,
@@ -596,80 +593,156 @@ abstract class _VideoPageController with Store implements Disposable {
     _videoSourceService ??= WebViewVideoSourceService();
 
     await _logSubscription?.cancel();
+    if (session.isStale) return;
     _logSubscription = _videoSourceService!.onLog.listen((log) {
       if (!_logStreamController.isClosed) {
         _logStreamController.add(log);
       }
     });
 
+    final original = resolvedEpisode;
+    var switched = false;
     try {
-      final source = await _videoSourceService!.resolve(
-        url,
-        useLegacyParser: currentPlugin.useLegacyParser,
-        offset: offset,
-      );
-
-      if (session.isStale) {
-        return;
-      }
-      _finishLoading();
-      KazumiLogger()
-          .i('VideoPageController: resolved video URL: ${source.url}');
-
-      final bool forceAdBlocker =
-          GStorage.getSetting(SettingsKeys.forceAdBlocker);
-
-      final params = PlaybackInitParams(
-        videoUrl: source.url,
-        offset: source.offset,
-        isLocalPlayback: false,
-        videoSourceFormat: source.format,
-        bangumiId: bangumiItem.id,
-        pluginName: currentPlugin.name,
-        episode: resolvedEpisode.listIndex,
-        danmakuEpisodeNumber: resolvedEpisode.danmakuEpisodeNumber,
-        pageUrl: resolvedEpisode.pageUrl,
-        sortNumber: resolvedEpisode.sortNumber,
-        httpHeaders: {
-          'user-agent': currentPlugin.userAgent.isEmpty
-              ? getRandomUA()
-              : currentPlugin.userAgent,
-          if (currentPlugin.referer.isNotEmpty)
-            'referer': currentPlugin.referer,
+      final params = await resolveWithRoadFallback<PlaybackInitParams>(
+        roads: roadList,
+        baseUrl: currentPlugin.baseUrl,
+        preferSiteOrder: WebViewFeatureService.isDocumentStartScriptSupported,
+        road: original.roadIndex,
+        episode: original.listIndex,
+        isActive: () => session.isActive,
+        resolve: (road) {
+          if (road != original.roadIndex) {
+            final next = _resolveOnlineEpisode(original.listIndex, road: road);
+            if (next == null) throw const PlaybackOpenException();
+            resolvedEpisode = next;
+            switched = true;
+            _beginEpisodeSwitch(VideoEpisodeSelection(
+              episode: next.listIndex, road: road,
+            ));
+            KazumiDialog.showToast(
+              message: '线路${original.roadIndex + 1}未能播放，正在尝试线路${road + 1}',
+            );
+          }
+          return _openOnlineRoad(
+            resolvedEpisode, offset, session, playerController, switched,
+          );
         },
-        adBlockerEnabled: forceAdBlocker || currentPlugin.adBlocker,
-        episodeTitle: resolvedEpisode.displayTitle,
-        referer: currentPlugin.referer,
-        currentRoad: resolvedEpisode.roadIndex,
-        coverUrl: bangumiItem.images['large'],
-        bangumiName: bangumiItem.nameCn.isNotEmpty
-            ? bangumiItem.nameCn
-            : bangumiItem.name,
       );
-
-      final initialized = await playerController.init(params);
-      if (session.isActive && initialized) {
-        playingEpisode = VideoEpisodeSelection(
-          episode: resolvedEpisode.listIndex,
-          road: resolvedEpisode.roadIndex,
+      if (session.isStale) return;
+      playingEpisode = VideoEpisodeSelection(
+        episode: resolvedEpisode.listIndex,
+        road: resolvedEpisode.roadIndex,
+      );
+      if (switched) {
+        KazumiDialog.showToast(
+          message: '已切换到线路${resolvedEpisode.roadIndex + 1}，继续播放本集',
         );
-        unawaited(_loadPlaybackDanmaku(playerController, params, session));
-      } else if (session.isActive) {
-        _playbackSessions.cancel();
       }
+      unawaited(_loadPlaybackDanmaku(playerController, params, session));
+    } on EpisodeHttpException catch (error) {
+      if (session.isStale) return;
+      _failLoading('${switched ? "换线后" : ""}${error.description}，请重试或换源');
     } on VideoSourceTimeoutException {
-      if (session.isStale) {
-        return;
-      }
-      _failLoading('视频解析超时，请重试');
+      if (session.isStale) return;
+      _failLoading(switched
+          ? '换线后视频解析超时，请重试或换源'
+          : '视频解析超时，请重试或换源');
+    } on PlaybackOpenException catch (error) {
+      if (session.isStale) return;
+      final reason = error.timedOut ? '视频起播超时' : '播放器无法打开视频';
+      _failLoading('${switched ? "换线后仍未能播放，" : ""}$reason，请重试或换源');
     } on VideoSourceCancelledException {
       KazumiLogger().i('VideoPageController: video URL resolution cancelled');
     } catch (e) {
       if (session.isStale) {
         return;
       }
-      _failLoading('视频解析失败：${e.toString()}');
+      _failLoading(switched
+          ? '切换线路后仍无法解析视频，请重试或换源'
+          : '视频解析失败：${e.toString()}');
     }
+  }
+
+  Future<PlaybackInitParams> _openOnlineRoad(
+    EpisodeRef resolvedEpisode,
+    int offset,
+    AsyncSession session,
+    PlayerController playerController,
+    bool switched,
+  ) async {
+    final road = resolvedEpisode.roadIndex;
+    final url = normalizeEpisodeUrl(currentPlugin.baseUrl, resolvedEpisode.pageUrl);
+    KazumiLogger().i(
+      'VideoResolve: start plugin=${currentPlugin.name} '
+      'road=${road + 1} retry=$switched host=${Uri.tryParse(url)?.host}',
+    );
+    final source = await _videoSourceService!.resolve(
+      url, useLegacyParser: currentPlugin.useLegacyParser, offset: offset,
+    );
+    if (session.isStale) throw const VideoSourceCancelledException();
+    if (switched) {
+      _applyResolvedSelection(resolvedEpisode);
+      _setOnlineHistoryIdentity(resolvedEpisode);
+    }
+    _finishLoading();
+    KazumiLogger().i(
+      'VideoResolve: candidate plugin=${currentPlugin.name} '
+      'road=${road + 1} format=${source.format.name}',
+    );
+
+    final bool forceAdBlocker =
+        GStorage.getSetting(SettingsKeys.forceAdBlocker);
+
+    final params = PlaybackInitParams(
+      videoUrl: source.url,
+      offset: source.offset,
+      isLocalPlayback: false,
+      videoSourceFormat: source.format,
+      bangumiId: bangumiItem.id,
+      pluginName: currentPlugin.name,
+      episode: resolvedEpisode.listIndex,
+      danmakuEpisodeNumber: resolvedEpisode.danmakuEpisodeNumber,
+      pageUrl: resolvedEpisode.pageUrl,
+      sortNumber: resolvedEpisode.sortNumber,
+      httpHeaders: {
+        'user-agent': currentPlugin.userAgent.isEmpty
+            ? getRandomUA()
+            : currentPlugin.userAgent,
+        if (currentPlugin.referer.isNotEmpty)
+          'referer': currentPlugin.referer,
+      },
+      adBlockerEnabled: forceAdBlocker || currentPlugin.adBlocker,
+      episodeTitle: resolvedEpisode.displayTitle,
+      referer: currentPlugin.referer,
+      currentRoad: resolvedEpisode.roadIndex,
+      coverUrl: bangumiItem.images['large'],
+      bangumiName: bangumiItem.nameCn.isNotEmpty
+          ? bangumiItem.nameCn
+          : bangumiItem.name,
+    );
+
+    final initialized = await playerController.init(params);
+    if (session.isStale) throw const VideoSourceCancelledException();
+    if (!initialized) throw const PlaybackOpenException();
+
+    if (Platform.isAndroid) {
+      final playback = playerController.playback;
+      final outcome = await playback.waitForPlaybackStart();
+      if (session.isStale || outcome == StartupResult.cancelled) {
+        throw const VideoSourceCancelledException();
+      }
+      KazumiLogger().i(
+        'PlaybackStart: plugin=${currentPlugin.name} road=${road + 1} '
+        'result=${outcome.name}',
+      );
+      if (outcome == StartupResult.failed ||
+          (outcome == StartupResult.timedOut && playback.autoPlay)) {
+        await playerController.stop();
+        if (session.isStale) throw const VideoSourceCancelledException();
+        throw PlaybackOpenException(timedOut: outcome == StartupResult.timedOut);
+      }
+    }
+    return params;
   }
 
   void _resetEpisodeComments() {

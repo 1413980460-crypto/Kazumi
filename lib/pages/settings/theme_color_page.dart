@@ -31,7 +31,7 @@ class _ThemeColorPageState extends State<ThemeColorPage> {
     _brightness = brightness;
     _seedSchemes = [
       for (final seed in themeSeeds)
-        ColorScheme.fromSeed(seedColor: seed.color, brightness: brightness),
+        kazumiScheme(seed.color, brightness),
     ];
   }
 

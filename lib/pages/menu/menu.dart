@@ -118,144 +118,91 @@ class _ScaffoldMenu extends State<ScaffoldMenu> with RouteAware {
     );
   }
 
-  Widget _outlet(BuildContext context, {BorderRadius? borderRadius}) {
-    Widget child = NotificationListener<NavigationNotification>(
-      // A non-poppable outlet must not override the shell's PopScope state.
-      onNotification: (notification) => !notification.canHandlePop,
-      child: RouterOutlet(key: _outletKey),
-    );
-    if (borderRadius != null) {
-      final scrolledColor = Theme.of(context).colorScheme.surfaceContainer;
-      child = AppBarTheme(
-        data: AppBarTheme.of(context).copyWith(
-          shape: const _PaneAppBarShape(),
-          // At rest the shape must not cover content below the bar.
-          backgroundColor: WidgetStateColor.resolveWith(
-            (states) => states.contains(WidgetState.scrolledUnder)
-                ? scrolledColor
-                : Colors.transparent,
-          ),
-        ),
-        child: ClipRRect(borderRadius: borderRadius, child: child),
-      );
-    }
-    return child;
-  }
+  static const _items = [
+    (icon: Icons.home_outlined, active: Icons.home_rounded, label: '推荐'),
+    (icon: Icons.calendar_month_outlined, active: Icons.calendar_month_rounded, label: '时间表'),
+    (icon: Icons.favorite_border_rounded, active: Icons.favorite_rounded, label: '追番'),
+    (icon: Icons.person_outline_rounded, active: Icons.person_rounded, label: '我的'),
+  ];
+
+  Widget _outlet(BuildContext context) => NotificationListener<NavigationNotification>(
+    onNotification: (notification) => !notification.canHandlePop,
+    child: RouterOutlet(key: _outletKey),
+  );
 
   Widget _bottomMenu(BuildContext context, int selectedIndex) {
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
       body: _outlet(context),
-      bottomNavigationBar: NavigationBar(
-        destinations: const <Widget>[
-          NavigationDestination(
-            selectedIcon: Icon(Icons.home),
-            icon: Icon(Icons.home_outlined),
-            label: '推荐',
-          ),
-          NavigationDestination(
-            selectedIcon: Icon(Icons.timeline),
-            icon: Icon(Icons.timeline_outlined),
-            label: '时间表',
-          ),
-          NavigationDestination(
-            selectedIcon: Icon(Icons.favorite),
-            icon: Icon(Icons.favorite_outlined),
-            label: '追番',
-          ),
-          NavigationDestination(
-            selectedIcon: Icon(Icons.settings),
-            icon: Icon(Icons.settings),
-            label: '我的',
-          ),
-        ],
-        selectedIndex: selectedIndex,
-        onDestinationSelected: _selectDestination,
+      bottomNavigationBar: DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(
+            color: colors.outlineVariant.withValues(alpha: .45), width: .6))),
+        child: NavigationBar(
+          destinations: [
+            for (final item in _items)
+              NavigationDestination(
+                selectedIcon: Icon(item.active),
+                icon: Icon(item.icon),
+                label: item.label,
+              ),
+          ],
+          selectedIndex: selectedIndex,
+          onDestinationSelected: _selectDestination,
+        ),
       ),
     );
   }
 
   Widget _sideMenu(BuildContext context, int selectedIndex) {
-    const borderRadius = BorderRadius.only(
-      topLeft: _PaneAppBarShape.radius,
-      bottomLeft: _PaneAppBarShape.radius,
-    );
+    final colors = Theme.of(context).colorScheme;
+    final height = MediaQuery.sizeOf(context).height - MediaQuery.paddingOf(context).vertical;
+    final compact = height < 395;
     return Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
       body: Row(
         children: [
           EmbeddedNativeControlArea(
-            child: NavigationRail(
-              backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
-              groupAlignment: 1,
-              leading: FloatingActionButton(
-                elevation: 0,
-                heroTag: null,
-                onPressed: () => context.pushNamed('/search/'),
-                child: const Icon(Icons.search),
+            child: DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(
+                border: Border(right: BorderSide(
+                  width: .6, color: colors.outlineVariant.withValues(alpha: .45))),
               ),
-              labelType: NavigationRailLabelType.selected,
-              destinations: const <NavigationRailDestination>[
-                NavigationRailDestination(
-                  selectedIcon: Icon(Icons.home),
-                  icon: Icon(Icons.home_outlined),
-                  label: Text('推荐'),
+              child: NavigationRail(
+                backgroundColor: colors.surface,
+                minWidth: compact ? 60 : 76,
+                scrollable: true,
+                groupAlignment: -.26,
+                indicatorColor: colors.primaryContainer,
+                selectedIconTheme: IconThemeData(color: colors.primary, size: 25),
+                unselectedIconTheme: IconThemeData(color: colors.onSurfaceVariant, size: 24),
+                selectedLabelTextStyle: TextStyle(color: colors.primary,
+                    fontSize: 12, fontWeight: FontWeight.w700),
+                unselectedLabelTextStyle: TextStyle(color: colors.onSurfaceVariant,
+                    fontSize: 12, fontWeight: FontWeight.w500),
+                leading: selectedIndex == 0 ? null : IconButton(
+                  tooltip: '搜索',
+                  onPressed: () => context.pushNamed('/search/'),
+                  icon: const Icon(Icons.search_rounded),
                 ),
-                NavigationRailDestination(
-                  selectedIcon: Icon(Icons.timeline),
-                  icon: Icon(Icons.timeline_outlined),
-                  label: Text('时间表'),
-                ),
-                NavigationRailDestination(
-                  selectedIcon: Icon(Icons.favorite),
-                  icon: Icon(Icons.favorite_border),
-                  label: Text('追番'),
-                ),
-                NavigationRailDestination(
-                  selectedIcon: Icon(Icons.settings),
-                  icon: Icon(Icons.settings_outlined),
-                  label: Text('我的'),
-                ),
-              ],
-              selectedIndex: selectedIndex,
-              onDestinationSelected: _selectDestination,
+                labelType: compact ? NavigationRailLabelType.none : NavigationRailLabelType.all,
+                destinations: [
+                  for (final item in _items)
+                    NavigationRailDestination(
+                      selectedIcon: Icon(item.active),
+                      icon: Icon(item.icon),
+                      label: Text(item.label),
+                    ),
+                ],
+                selectedIndex: selectedIndex,
+                onDestinationSelected: _selectDestination,
+              ),
             ),
           ),
-          Expanded(child: _outlet(context, borderRadius: borderRadius)),
+          Expanded(child: _outlet(context)),
         ],
       ),
     );
   }
-}
-
-/// Keeps the pane corner rounded below an app bar that matches the rail.
-class _PaneAppBarShape extends ShapeBorder {
-  const _PaneAppBarShape();
-
-  static const radius = Radius.circular(16);
-
-  @override
-  EdgeInsetsGeometry get dimensions => EdgeInsets.zero;
-
-  @override
-  Path getOuterPath(Rect rect, {TextDirection? textDirection}) => Path()
-    ..moveTo(rect.left, rect.top)
-    ..lineTo(rect.right, rect.top)
-    ..lineTo(rect.right, rect.bottom)
-    ..lineTo(rect.left + radius.x, rect.bottom)
-    ..arcToPoint(
-      Offset(rect.left, rect.bottom + radius.y),
-      radius: radius,
-      clockwise: false,
-    )
-    ..close();
-
-  @override
-  Path getInnerPath(Rect rect, {TextDirection? textDirection}) =>
-      getOuterPath(rect);
-
-  @override
-  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) {}
-
-  @override
-  ShapeBorder scale(double t) => this;
 }

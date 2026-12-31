@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -68,6 +69,124 @@ void main() {
       });
     }
   }
+
+  group('playlist requests', () {
+    const timeout = NetworkException(
+      type: NetworkExceptionType.connectionTimeout,
+      message: 'connection timed out',
+    );
+    const dropped = NetworkException(
+      type: NetworkExceptionType.connectionError,
+      message: 'connection closed',
+    );
+    final config = _config(
+      searchMode: RuleMode.xpath,
+      chapterMode: RuleMode.xpath,
+    );
+
+    Future<RuleChapterTrace> fetch(
+      _FakeExecutor executor, {
+      CancelToken? token,
+      RuleExecutionConfig? rule,
+    }) =>
+        RuleEngine(requestExecutor: executor, logFailures: false)
+            .queryChapters(rule ?? config, '/show', cancelToken: token);
+
+    for (final failure in [timeout, dropped]) {
+      test('recovers after one GET ${failure.type.name}', () async {
+        final executor = _FakeExecutor([failure, xpathResponse]);
+        final result = await fetch(executor);
+        expect(result.roads, hasLength(1));
+        expect(executor.requests, hasLength(2));
+        expect(executor.requests.last, same(executor.requests.first));
+        expect(executor.connectTimeouts, [const Duration(seconds: 4), null]);
+      });
+    }
+
+    test('stops after two failures, preserving the last cause', () async {
+      final executor = _FakeExecutor([timeout, dropped, xpathResponse]);
+      await expectLater(
+          fetch(executor),
+          throwsA(isA<ChapterErrorException>()
+              .having((e) => e.cause, 'cause', same(dropped))));
+      expect(executor.requests, hasLength(2));
+    });
+
+    test('does not retry a POST, HTTP rejection, or empty playlist', () async {
+      final api =
+          _config(searchMode: RuleMode.xpath, chapterMode: RuleMode.api);
+      api.chapterApiConfig.request.method = 'POST';
+      final post = _FakeExecutor([timeout, apiChapterFixture]);
+      await expectLater(
+          fetch(post, rule: api), throwsA(isA<ChapterErrorException>()));
+      expect(post.connectTimeouts, [null]);
+      for (final response in [_badResponse('forbidden'), '<html></html>']) {
+        final executor = _FakeExecutor([response, xpathResponse]);
+        await expectLater(
+            fetch(executor), throwsA(isA<ChapterErrorException>()));
+        expect(executor.requests, hasLength(1));
+      }
+    });
+
+    test('does not retry a cancelled lookup', () async {
+      final token = CancelToken();
+      final executor = _FakeExecutor([dropped, xpathResponse]);
+      final result = fetch(executor, token: token);
+      token.cancel();
+      await expectLater(
+          result,
+          throwsA(isA<NetworkException>()
+              .having((e) => e.type, 'type', NetworkExceptionType.cancel)));
+      expect(executor.requests, hasLength(1));
+      await executor.tokens.single!.whenCancel;
+      await expectLater(
+          fetch(executor, token: token), throwsA(isA<NetworkException>()));
+      expect(executor.requests, hasLength(1));
+    });
+
+    test('cancel releases the caller even when the server stays silent',
+        () async {
+      final pending = Completer<String>();
+      final executor = _FakeExecutor([pending.future, xpathResponse]);
+      final token = CancelToken();
+      final result = fetch(executor, token: token);
+      token.cancel();
+      await expectLater(
+          result,
+          throwsA(isA<NetworkException>()
+              .having((e) => e.type, 'type', NetworkExceptionType.cancel)));
+      expect(executor.tokens.single!.isCancelled, isTrue);
+      pending.completeError(timeout);
+      await Future<void>.delayed(Duration.zero);
+      expect(executor.requests, hasLength(1));
+    });
+
+    testWidgets('both attempts share one deadline and abort only their own I/O',
+        (tester) async {
+      final caller = CancelToken();
+      final first = Completer<String>();
+      final second = Completer<String>();
+      final executor = _FakeExecutor([first.future, second.future]);
+      final result = expectLater(
+          fetch(executor, token: caller),
+          throwsA(isA<ChapterErrorException>().having(
+              (e) => e.cause,
+              'cause',
+              isA<NetworkException>().having((e) => e.type, 'type',
+                  NetworkExceptionType.receiveTimeout))));
+      await tester.pump(const Duration(seconds: 4));
+      first.completeError(timeout);
+      await tester.pump();
+      expect(executor.requests, hasLength(2));
+      await tester.pump(const Duration(seconds: 8));
+      await result;
+      expect(executor.tokens.last!.isCancelled, isTrue);
+      expect(caller.isCancelled, isFalse);
+      second.complete(xpathResponse);
+      await tester.pump();
+      expect(executor.requests, hasLength(2));
+    });
+  });
 
   test('API search never turns a non-JSON captcha page into captcha flow',
       () async {
@@ -338,10 +457,12 @@ NetworkException _badResponse(
 }
 
 class _FakeExecutor implements RuleRequestExecutor {
-  _FakeExecutor(List<String> responses, {this.error})
-      : _responses = List<String>.of(responses);
+  _FakeExecutor(List<Object> responses, {this.error})
+      : _responses = List<Object>.of(responses);
 
-  final List<String> _responses;
+  final List<Object> _responses;
+  final List<Duration?> connectTimeouts = [];
+  final List<CancelToken?> tokens = [];
   final Object? error;
   final List<PreparedRuleRequest> requests = [];
 
@@ -350,10 +471,16 @@ class _FakeExecutor implements RuleRequestExecutor {
     PreparedRuleRequest request,
     RuleExecutionConfig config, {
     CancelToken? cancelToken,
+    Duration? connectTimeout,
   }) async {
     requests.add(request);
+    connectTimeouts.add(connectTimeout);
+    tokens.add(cancelToken);
     if (error != null) throw error!;
-    return _responses.removeAt(0);
+    final response = _responses.removeAt(0);
+    if (response is String) return response;
+    if (response is Future<String>) return response;
+    throw response;
   }
 }
 

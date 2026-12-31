@@ -1,4 +1,10 @@
 import 'dart:async';
+import 'dart:io';
+import 'package:kazumi/services/platform/webview_feature_service.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:kazumi/bean/dialog/dialog_helper.dart';
+import 'package:kazumi/services/video_source/road_fallback.dart';
+import 'package:kazumi/services/video_source/direct_video.dart';
 
 import 'package:canvas_danmaku/models/danmaku_content_item.dart';
 import 'package:flutter/material.dart';
@@ -185,6 +191,23 @@ class _VideoPageState extends State<VideoPage>
         }
       }
     }
+    if (Platform.isAndroid) {
+      final current = videoPageController.selectedEpisode;
+      final preferred = initialOnlineRoad(
+        videoPageController.roadList,
+        baseUrl: videoPageController.currentPlugin.baseUrl,
+        road: current.road,
+        episode: current.episode,
+        testedPage: (widget.args as OnlineVideoPlaybackArgs).testedPage,
+        documentStart: WebViewFeatureService.isDocumentStartScriptSupported,
+        hasProgress: progress != null && progress.progress > Duration.zero,
+      );
+      if (preferred != current.road) {
+        videoPageController.resetEpisodeState(
+          episode: current.episode, road: preferred,
+        );
+      }
+    }
     _revealCurrentEpisode();
 
     _logSubscription = videoPageController.logStream.listen((log) {
@@ -243,6 +266,34 @@ class _VideoPageState extends State<VideoPage>
   @override
   void onWindowLeaveFullScreen() {
     videoPageController.fullscreen.onDesktopFullscreenChanged(false);
+  }
+
+  Uri? _episodeSite() {
+    final c = videoPageController;
+    if (c.isOfflineMode || !Platform.isAndroid) return null;
+    final choice = c.selectedEpisode;
+    if (choice.road < 0 || choice.road >= c.roadList.length) return null;
+    final row = c.roadList[choice.road];
+    if (choice.episode < 1 || choice.episode > row.data.length) return null;
+    final base = c.currentPlugin.baseUrl;
+    final link = normalizeEpisodeUrl(base, row.data[choice.episode - 1]);
+    final uri = Uri.tryParse(link);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty || uri.port != 443 || uri.hasFragment ||
+        uri.host != Uri.tryParse(base)?.host || uri.query.isNotEmpty ||
+        directVideoFormat(link) != null) {
+      return null;
+    }
+    return uri;
+  }
+
+  Future<void> _openEpisodeSite(Uri page) async {
+    try {
+      if (await launchUrl(page, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // Some devices have no browser registered.
+    }
+    if (mounted) KazumiDialog.showToast(message: '无法打开浏览器');
   }
 
   void _toggleDebugConsole() {
@@ -367,7 +418,20 @@ class _VideoPageState extends State<VideoPage>
                   child: Observer(builder: (context) {
                     final errorMessage = videoPageController.errorMessage;
                     if (errorMessage != null) {
+                      final page = _episodeSite();
+                      final choice = videoPageController.selectedEpisode;
                       return MediaErrorWidget(
+                        onRetry: !videoPageController.isOfflineMode && Platform.isAndroid
+                            ? () => changeEpisode(choice.episode, currentRoad: choice.road)
+                            : null,
+                        actions: [
+                          if (page != null)
+                            TextButton.icon(
+                              onPressed: () => _openEpisodeSite(page),
+                              icon: const Icon(Icons.open_in_browser),
+                              label: const Text('浏览器打开本集'),
+                            ),
+                        ],
                         title: '暂时无法播放',
                         errMsg: errorMessage,
                         icon: Icons.videocam_off_outlined,

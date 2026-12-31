@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:kazumi/services/video_source/pending_media.dart';
 import 'package:kazumi/services/storage/storage.dart';
 import 'package:kazumi/services/network/proxy_utils.dart';
 import 'package:kazumi/services/logging/logger.dart';
@@ -7,13 +8,20 @@ import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_pla
 import 'package:flutter_inappwebview_android/flutter_inappwebview_android.dart'
     as android_webview;
 import 'package:kazumi/utils/media.dart';
-import 'package:kazumi/utils/http_headers.dart';
+import 'package:kazumi/services/video_source/direct_video.dart';
 
 class VideoWebviewAndroidImpl
     extends VideoWebviewController<PlatformInAppWebViewController> {
   PlatformHeadlessInAppWebView? headlessWebView;
   bool hasInjectedScripts = false;
   bool shouldInjectIframeRedirect = false;
+  bool _nativeFallback = false;
+  String? _activeUrl;
+  final _pendingMedia = PendingMedia();
+  int _reportedErrors = 0;
+  bool _retried = false;
+
+  void _trace(String text) => KazumiLogger().i('VideoResolve: $text');
 
   @override
   Future<void> init() async {
@@ -21,7 +29,7 @@ class VideoWebviewAndroidImpl
     headlessWebView ??= PlatformHeadlessInAppWebView(
       PlatformHeadlessInAppWebViewCreationParams(
         initialSettings: InAppWebViewSettings(
-          userAgent: getRandomUA(),
+          useShouldInterceptRequest: true,
           mediaPlaybackRequiresUserGesture: true,
           cacheEnabled: false,
           blockNetworkImage: true,
@@ -32,14 +40,107 @@ class VideoWebviewAndroidImpl
           geolocationEnabled: false,
         ),
         onWebViewCreated: (controller) {
-          print('[WebView] Created');
+          _trace('WebView created');
           webviewController = controller;
           initEventController.add(true);
         },
+        shouldInterceptRequest: (controller, request) async {
+          if (!_nativeFallback ||
+              _activeUrl == null ||
+              isVideoSourceLoaded) {
+            return null;
+          }
+          final url = request.url.toString();
+          final format = androidMediaRequest(
+            url,
+            request.method,
+            request.headers,
+          );
+          if (format == null) return null;
+          // Give the JS response parser priority. Some embedded players don't
+          // expose their native HLS requests to fetch/XHR or the video tag.
+          _pendingMedia.consider(url, () {
+            if (_activeUrl == null || isVideoSourceLoaded) return;
+            isVideoSourceLoaded = true;
+            isIframeLoaded = true;
+            videoLoadingEventController.add(false);
+            _trace('native GET fallback ${format.name}');
+            // Let the player detect the format, as for a script-resolved GET.
+            notifyVideoSourceResolved(url);
+          });
+          return null;
+        },
+        onReceivedError: (controller, request, error) {
+          if (_activeUrl == null || isVideoSourceLoaded) return;
+          if (_pendingMedia.reject(request.url.toString())) {
+            _trace('discard failed media candidate host=${request.url.host}');
+          }
+          final main = request.isForMainFrame == true;
+          final code =
+              RegExp(
+                r'ERR_[A-Z0-9_]+',
+              ).firstMatch(error.description)?.group(0) ??
+              error.type.toString();
+          if (main || _reportedErrors++ < 8) {
+            _trace('error main=$main host=${request.url.host} code=$code');
+          }
+          if (main &&
+              !_retried &&
+              request.url.toString() == _activeUrl &&
+              const {
+                'ERR_CONNECTION_TIMED_OUT',
+                'ERR_TIMED_OUT',
+                'ERR_CONNECTION_CLOSED',
+                'ERR_CONNECTION_RESET',
+                'ERR_NETWORK_CHANGED',
+              }.contains(code)) {
+            _retried = true;
+            _trace('retry page once');
+            unawaited(
+              controller.loadUrl(urlRequest: URLRequest(url: request.url)),
+            );
+          }
+        },
+        onReceivedHttpError: (controller, request, response) {
+          if (_activeUrl == null || isVideoSourceLoaded) return;
+          final status = response.statusCode;
+          if (_pendingMedia.reject(request.url.toString())) {
+            rejectedMediaStatus = status;
+            _trace('discard failed media candidate host=${request.url.host}');
+          }
+          final main = request.isForMainFrame == true;
+          if (main && (status == 404 || status == 410) &&
+              request.url.toString() == _activeUrl) {
+            onMissingPage?.call(status!);
+          }
+          if (main || _reportedErrors++ < 8) {
+            _trace(
+              'HTTP ${response.statusCode} main=$main host=${request.url.host}',
+            );
+          }
+        },
+        onConsoleMessage: (controller, message) {
+          if (_activeUrl == null || _reportedErrors >= 8) return;
+          final kind = RegExp(
+            r'\b(TypeError|ReferenceError|SyntaxError|SecurityError|NotAllowedError|ERR_[A-Z_]+)\b',
+          ).firstMatch(message.message)?.group(1);
+          if (kind != null) {
+            _reportedErrors++;
+            _trace(
+              'console $kind bridge=${message.message.contains("flutter_inappwebview")}',
+            );
+          }
+        },
         onLoadStart: (controller, url) async {
+          if (_activeUrl != null && url?.scheme != 'about') {
+            _trace('page start host=${url?.host}');
+          }
           logEventController.add('started loading: $url');
         },
         onLoadStop: (controller, url) {
+          if (_activeUrl != null && url?.scheme != 'about') {
+            _trace('page loaded host=${url?.host}');
+          }
           logEventController.add('loading completed: $url');
         },
       ),
@@ -48,14 +149,22 @@ class VideoWebviewAndroidImpl
   }
 
   @override
-  Future<void> loadUrl(String url, bool useLegacyParser,
-      {int offset = 0}) async {
+  Future<void> loadUrl(
+    String url,
+    bool useLegacyParser, {
+    int offset = 0,
+  }) async {
     await unloadPage();
     if (!hasInjectedScripts) {
       addJavaScriptHandlers(useLegacyParser);
       await addUserScripts(useLegacyParser);
       hasInjectedScripts = true;
     }
+    _nativeFallback = !useLegacyParser;
+    rejectedMediaStatus = null;
+    _activeUrl = url;
+    _reportedErrors = 0;
+    _retried = false;
     count = 0;
     this.offset = offset;
     isIframeLoaded = false;
@@ -69,64 +178,76 @@ class VideoWebviewAndroidImpl
   void addJavaScriptHandlers(bool useLegacyParser) {
     logEventController.add('Adding LogBridge handler');
     webviewController?.addJavaScriptHandler(
-        handlerName: 'LogBridge',
-        callback: (args) {
-          String message = args[0].toString();
-          if (message.contains('about:blank')) {
-            return;
-          }
-          logEventController.add(message);
-        });
+      handlerName: 'LogBridge',
+      callback: (args) {
+        String message = args[0].toString();
+        if (_activeUrl == null || message.contains('about:blank')) return;
+        if (message.startsWith('BlobParser script loaded')) {
+          _trace('JS fetch ready');
+        }
+        if (message.startsWith('VideoTagParser script loaded')) {
+          _trace('JS video ready');
+        }
+        logEventController.add(message);
+      },
+    );
 
     if (useLegacyParser) {
       logEventController.add('Adding JSBridgeDebug handler');
       webviewController?.addJavaScriptHandler(
-          handlerName: 'JSBridgeDebug',
-          callback: (args) {
-            String message = args[0].toString();
-            logEventController.add('Callback received: $message');
-            logEventController.add(
-                'If there is audio but no video, please report it to the rule developer.');
-            if ((message.contains('http') || message.startsWith('//')) &&
-                !message.contains('googleads') &&
-                !message.contains('googlesyndication.com') &&
-                !message.contains('prestrain.html') &&
-                !message.contains('prestrain%2Ehtml') &&
-                !message.contains('adtrafficquality')) {
-              logEventController.add('Parsing video source $message');
-              String encodedUrl = Uri.encodeFull(message);
-              if (decodeVideoSource(encodedUrl) != encodedUrl) {
-                isIframeLoaded = true;
-                isVideoSourceLoaded = true;
-                videoLoadingEventController.add(false);
-                logEventController.add(
-                    'Loading video source ${decodeVideoSource(encodedUrl)}');
-                unloadPage();
-                final videoUrl = decodeVideoSource(encodedUrl);
-                notifyVideoSourceResolved(videoUrl);
-              }
-            }
-          });
-    } else {
-      logEventController.add('Adding VideoBridgeDebug handler');
-      webviewController?.addJavaScriptHandler(
-          handlerName: 'VideoBridgeDebug',
-          callback: (args) {
-            String message = args[0].toString();
-            logEventController.add('Callback received: $message');
-            if (message.contains('http') && !isVideoSourceLoaded) {
-              logEventController.add('Loading video source: $message');
+        handlerName: 'JSBridgeDebug',
+        callback: (args) {
+          String message = args[0].toString();
+          logEventController.add('Callback received: $message');
+          logEventController.add(
+            'If there is audio but no video, please report it to the rule developer.',
+          );
+          if ((message.contains('http') || message.startsWith('//')) &&
+              !message.contains('googleads') &&
+              !message.contains('googlesyndication.com') &&
+              !message.contains('prestrain.html') &&
+              !message.contains('prestrain%2Ehtml') &&
+              !message.contains('adtrafficquality')) {
+            logEventController.add('Parsing video source $message');
+            String encodedUrl = Uri.encodeFull(message);
+            if (decodeVideoSource(encodedUrl) != encodedUrl) {
               isIframeLoaded = true;
               isVideoSourceLoaded = true;
               videoLoadingEventController.add(false);
-              unloadPage();
-              notifySniffedSource(
-                message,
-                method: args.elementAtOrNull(1),
-                body: args.elementAtOrNull(2),
+              logEventController.add(
+                'Loading video source ${decodeVideoSource(encodedUrl)}',
               );
+              unloadPage();
+              final videoUrl = decodeVideoSource(encodedUrl);
+              notifyVideoSourceResolved(videoUrl);
             }
-          });
+          }
+        },
+      );
+    } else {
+      logEventController.add('Adding VideoBridgeDebug handler');
+      webviewController?.addJavaScriptHandler(
+        handlerName: 'VideoBridgeDebug',
+        callback: (args) {
+          String message = args[0].toString();
+          logEventController.add('Callback received: $message');
+          if (message.contains('http') &&
+              !isVideoSourceLoaded &&
+              _activeUrl != null) {
+            _trace('JS resolved');
+            logEventController.add('Loading video source: $message');
+            isIframeLoaded = true;
+            isVideoSourceLoaded = true;
+            videoLoadingEventController.add(false);
+            unloadPage();
+            notifySniffedSource(
+              message,
+              method: args.elementAtOrNull(1),
+              body: args.elementAtOrNull(2),
+            );
+          }
+        },
+      );
     }
   }
 
@@ -168,10 +289,12 @@ class VideoWebviewAndroidImpl
           attributeFilter: ['src']
         });
       """;
-      scripts.add(UserScript(
-        source: jsBridgeDebugScript,
-        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-      ));
+      scripts.add(
+        UserScript(
+          source: jsBridgeDebugScript,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+      );
     } else {
       logEventController.add('Adding VideoBridgeDebug UserScripts');
       const String blobParserScript = """
@@ -277,29 +400,36 @@ class VideoWebviewAndroidImpl
           setupVideoProcessing();
         }
     """;
-      scripts.add(UserScript(
-        source: blobParserScript,
-        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-      ));
-      scripts.add(UserScript(
-        source: videoTagParserScript,
-        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-      ));
+      scripts.add(
+        UserScript(
+          source: blobParserScript,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+      );
+      scripts.add(
+        UserScript(
+          source: videoTagParserScript,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+      );
     }
 
-    await webviewController?.addUserScripts(
-      userScripts: scripts,
-    );
+    await webviewController?.addUserScripts(userScripts: scripts);
   }
 
   @override
   Future<void> unloadPage() async {
-    await webviewController!
-        .loadUrl(urlRequest: URLRequest(url: WebUri("about:blank")));
+    _activeUrl = null;
+    _pendingMedia.reset();
+    await webviewController!.loadUrl(
+      urlRequest: URLRequest(url: WebUri("about:blank")),
+    );
   }
 
   @override
   Future<void> dispose() async {
+    _activeUrl = null;
+    _pendingMedia.reset();
     await headlessWebView?.dispose();
     headlessWebView = null;
     webviewController = null;
@@ -330,11 +460,7 @@ class VideoWebviewAndroidImpl
       final proxyController = android_webview.AndroidProxyController.instance();
       await proxyController.clearProxyOverride();
       await proxyController.setProxyOverride(
-        settings: ProxySettings(
-          proxyRules: [
-            ProxyRule(url: formattedProxy),
-          ],
-        ),
+        settings: ProxySettings(proxyRules: [ProxyRule(url: formattedProxy)]),
       );
       KazumiLogger().i('WebView: 代理设置成功 $formattedProxy');
     } catch (e) {

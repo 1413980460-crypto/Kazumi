@@ -15,6 +15,7 @@ class PluginSiteClient {
     Map<String, dynamic> queryParameters = const {},
     Object? data,
     CancelToken? cancelToken,
+    Duration? connectTimeout,
   }) async {
     try {
       final response = await DioFactory.pluginDio.request<String>(
@@ -23,6 +24,7 @@ class PluginSiteClient {
         data: data,
         options: Options(
           method: method,
+          connectTimeout: connectTimeout,
           responseType: ResponseType.plain,
           headers: _headers(headers),
         ),

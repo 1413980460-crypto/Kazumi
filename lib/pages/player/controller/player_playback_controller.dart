@@ -15,6 +15,7 @@ import 'package:kazumi/services/network/proxy_utils.dart';
 import 'package:kazumi/services/network/system_proxy_service.dart';
 import 'package:kazumi/services/player/playback_cache_policy.dart';
 import 'package:kazumi/services/player/player_error_mapper.dart';
+import 'package:kazumi/services/player/playback_startup.dart';
 import 'package:kazumi/services/storage/storage.dart';
 import 'package:kazumi/services/video_source/video_source_format.dart';
 import 'package:kazumi/utils/async_serial_queue.dart';
@@ -34,9 +35,11 @@ final class _OwnedPlayer {
   _OwnedPlayer(this.player);
 
   final Player player;
+  final startup = PlaybackStartup();
   Future<void>? _disposeFuture;
 
   Future<void> dispose() {
+    startup.cancel();
     return _disposeFuture ??= _dispose();
   }
 
@@ -76,6 +79,12 @@ abstract class _PlayerPlaybackController with Store {
   _OwnedPlayer? _ownedPlayer;
   Player? get mediaPlayer => _ownedPlayer?.player;
   VideoController? videoController;
+
+  Future<StartupResult> waitForPlaybackStart() async {
+    final candidate = _ownedPlayer;
+    if (candidate == null) return StartupResult.cancelled;
+    return candidate.startup.wait();
+  }
 
   final StreamController<Duration> _positions =
       StreamController<Duration>.broadcast();
@@ -312,6 +321,7 @@ abstract class _PlayerPlaybackController with Store {
     _ownedPlayer = candidate;
     player.stream.position.listen((position) {
       if (isCurrentPlayer(player)) {
+        candidate.startup.position(position);
         _positions.add(position);
       }
     });
@@ -437,7 +447,20 @@ abstract class _PlayerPlaybackController with Store {
       }
 
       bool showPlayerError = GStorage.getSetting(SettingsKeys.showPlayerError);
+      final trackStart = Platform.isAndroid && !isLocalPlayback();
+      if (trackStart) {
+        unawaited(videoController!.waitUntilFirstFrameRendered.then<void>((_) {
+          if (isCurrentPlayer(player)) candidate.startup.frameRendered();
+        }, onError: (Object _) {
+          // Position events still confirm progress if the surface is replaced.
+        }));
+      }
       player.stream.error.listen((event) {
+        if (trackStart && isCurrentPlayer(player) &&
+            candidate.startup.openError(event)) {
+          KazumiLogger().w('PlaybackStart: media open failed');
+          return;
+        }
         if (isCurrentPlayer(player)) {
           final actionableMessage = PlayerErrorMapper.toActionableMessage(
             event,

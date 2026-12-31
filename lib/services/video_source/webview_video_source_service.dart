@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:io';
+import 'package:kazumi/services/logging/logger.dart';
+import 'package:kazumi/services/video_source/direct_video.dart';
 
 import 'package:kazumi/webview/video/video_webview_controller.dart';
 import 'package:kazumi/services/video_source/video_source_service.dart';
@@ -60,6 +63,20 @@ class WebViewVideoSourceService implements IVideoSourceService {
   }) async {
     request.throwIfNotCurrent(_activeRequest);
 
+    if (Platform.isAndroid && !useLegacyParser) {
+      final direct = directVideoFormat(episodeUrl);
+      if (direct != null) {
+        _activeRequest = null;
+        KazumiLogger().i('VideoResolve: direct ${direct.name}');
+        return VideoSource(
+          url: episodeUrl,
+          offset: offset,
+          type: VideoSourceType.online,
+          format: direct,
+        );
+      }
+    }
+
     if (_webview == null) {
       _webview = VideoWebviewControllerFactory.getController();
       await _webview!.init();
@@ -71,32 +88,48 @@ class WebViewVideoSourceService implements IVideoSourceService {
       });
     }
 
+    StreamSubscription<VideoParserEvent>? subscription;
     var didStartLoad = false;
     try {
       request.throwIfNotCurrent(_activeRequest);
+      // A platform callback can arrive before loadUrl completes.
+      final result = Completer<VideoParserEvent?>();
+      int? pageStatus;
+      _webview!.rejectedMediaStatus = null;
+      _webview!.onMissingPage = (status) {
+        if (!result.isCompleted) {
+          pageStatus = status;
+          result.complete(null);
+        }
+      };
+      subscription = _webview!.onVideoURLParser.listen((event) {
+        if (!result.isCompleted) result.complete(event);
+      });
       didStartLoad = true;
-      await _webview!.loadUrl(
-        episodeUrl,
-        useLegacyParser,
-        offset: offset,
-      );
+      await _webview!.loadUrl(episodeUrl, useLegacyParser, offset: offset);
 
       request.throwIfNotCurrent(_activeRequest);
 
-      final parserFuture = _webview!.onVideoURLParser.first.timeout(
+      final parserFuture = result.future.timeout(
         timeout,
         onTimeout: () {
           request.throwIfNotCurrent(_activeRequest);
+          KazumiLogger().w(
+            'VideoResolve: no video in ${timeout.inSeconds}s host=${Uri.tryParse(episodeUrl)?.host}',
+          );
+          final status = _webview?.rejectedMediaStatus;
+          if (status != null) throw EpisodeHttpException(status,media:true);
           throw VideoSourceTimeoutException(timeout);
         },
       );
       final cancelFuture = request.cancelled.then<VideoParserEvent>((_) {
         throw const VideoSourceCancelledException();
       });
-      final event = await Future.any([parserFuture, cancelFuture]);
+      final event = await Future.any<VideoParserEvent?>([parserFuture, cancelFuture]);
 
       request.throwIfNotCurrent(_activeRequest);
 
+      if (event == null) throw EpisodeHttpException(pageStatus!,media:false);
       return VideoSource(
         url: event.url,
         offset: event.offset,
@@ -110,6 +143,8 @@ class WebViewVideoSourceService implements IVideoSourceService {
       request.throwIfNotCurrent(_activeRequest);
       rethrow;
     } finally {
+      _webview?.onMissingPage = null;
+      await subscription?.cancel();
       if (didStartLoad) {
         await _webview?.unloadPage();
       }
