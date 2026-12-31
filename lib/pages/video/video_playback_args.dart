@@ -2,6 +2,7 @@ import 'package:kazumi/modules/bangumi/bangumi_item.dart';
 import 'package:kazumi/modules/download/download_module.dart';
 import 'package:kazumi/modules/roads/road_module.dart';
 import 'package:kazumi/plugins/plugins.dart';
+import 'package:kazumi/services/player/resume_target.dart';
 
 /// Route arguments for '/video/'. Entry points hand playback context over
 /// through the route instead of pre-filling a shared controller, which lets
@@ -20,6 +21,8 @@ class OnlineVideoPlaybackArgs extends VideoPlaybackArgs {
     required this.src,
     required this.roads,
     this.testedPage,
+    this.resume,
+    this.verifiedStart,
   });
 
   final Plugin plugin;
@@ -27,6 +30,8 @@ class OnlineVideoPlaybackArgs extends VideoPlaybackArgs {
   final String src;
   final List<Road> roads;
   final String? testedPage;
+  final ResumePoint? resume;
+  final VerifiedStart? verifiedStart;
 }
 
 class OfflineVideoPlaybackArgs extends VideoPlaybackArgs {

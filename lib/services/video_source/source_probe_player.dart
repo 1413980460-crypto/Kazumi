@@ -17,8 +17,9 @@ import 'package:media_kit_video/media_kit_video.dart';
 Future<Duration> probeFirstFrame(
   Plugin plugin,
   VideoSource source,
-  RuleCancelToken token,
-) async {
+  RuleCancelToken token, {
+  int startAtSeconds = 0,
+}) async {
   final timer = Stopwatch()..start();
   final player = Player(
     configuration: PlayerConfiguration(
@@ -83,7 +84,9 @@ Future<Duration> probeFirstFrame(
     }
     check();
     await player.open(
-      Media(source.url, httpHeaders: plugin.buildHttpHeaders()),
+      Media(source.url,
+          start: startAtSeconds > 0 ? Duration(seconds: startAtSeconds) : null,
+          httpHeaders: plugin.buildHttpHeaders()),
     );
     await video.waitUntilFirstFrameRendered;
     // Android may signal when the texture is resized. Also require a current
@@ -91,7 +94,11 @@ Future<Duration> probeFirstFrame(
     while (true) {
       check();
       final frame = await native.getProperty('video-frame-info/interlaced');
-      if ((frame == 'yes' || frame == 'no') &&
+      // Some streams open the intro but cannot seek to the saved segment.
+      // Allow a small keyframe preroll, but not a jump back to the start.
+      final atTarget = startAtSeconds <= 0 ||
+          player.state.position.inSeconds >= startAtSeconds - 4;
+      if (atTarget && (frame == 'yes' || frame == 'no') &&
           await native.getProperty('vo-configured') == 'yes') {
         return;
       }

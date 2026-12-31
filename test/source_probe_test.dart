@@ -8,6 +8,7 @@ import 'package:kazumi/pages/settings/source_probe_settings.dart';
 import 'package:kazumi/services/storage/settings_keys.dart';
 import 'package:kazumi/modules/roads/road_module.dart';
 import 'package:kazumi/plugins/plugins.dart';
+import 'package:kazumi/services/plugin/rule_engine_models.dart' show RuleCancelToken;
 import 'package:kazumi/request/core/network_exception.dart';
 import 'package:kazumi/services/player/playback_startup.dart';
 import 'package:kazumi/services/video_source/road_fallback.dart';
@@ -455,6 +456,33 @@ void main() {
     expect(result.label, contains('线路 1 → 2'));
     expect(result.page, '${base}2');
     expect(opens, 2);
+  });
+
+  test('resume leaves time for an alternate and ignores a late frame', () async {
+    final lateFrame = Completer<Duration>();
+    final attempts = <RuleCancelToken>[];
+    final confirmed = <String>[];
+    final job = SourceProbe('test', base, (_) async => roads, resolver, (media, token) {
+      attempts.add(token);
+      if (attempts.length == 1) return lateFrame.future;
+      expect(attempts.first.isCancelled, isTrue);
+      expect(token.isCancelled, isFalse);
+      return Future.value(Duration.zero);
+    }, true, firstRoadBudget: const Duration(milliseconds: 40),
+      onVerified: (media) => confirmed.add(media.url));
+    final result = await job.run((_) {});
+    lateFrame.complete(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(result.road, 1);
+    expect(attempts, hasLength(2));
+    expect(confirmed.single, contains('/2/stream'));
+  });
+
+  test('a single usable line keeps its full frame budget', () async {
+    final job = SourceProbe('test', base, (_) async => [roads.first], resolver,
+        (media, token) async => const Duration(seconds: 11), true,
+        firstRoadBudget: Duration.zero);
+    expect((await job.run((_) {})).phase, ProbePhase.ready);
   });
 
   test('timeout in player never attempts a third line', () async {

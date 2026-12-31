@@ -3,8 +3,7 @@ import 'package:flutter_modular/flutter_modular.dart';
 import 'package:kazumi/bean/card/network_img_layer.dart';
 import 'package:kazumi/bean/dialog/dialog_helper.dart';
 import 'package:kazumi/modules/history/history_module.dart';
-import 'package:kazumi/services/player/history_playback_service.dart';
-import 'package:kazumi/services/plugin/rule_engine_models.dart' show RuleCancelToken;
+import 'package:kazumi/pages/history/resume_playback.dart';
 
 /// The history repository already sorts newest first.
 List<History> recentShows(Iterable<History> history, {required bool hidden}) {
@@ -28,21 +27,7 @@ class ResumeShelf extends StatefulWidget {
 }
 
 class _ResumeShelfState extends State<ResumeShelf> with KazumiDialogOwner {
-  Future<void> _play(History item) async {
-    if (dialogs.isRunning) return;
-    final cancel=RuleCancelToken();
-    await dialogs.run((task) async {
-      final result=await task.loading(
-        message:'正在恢复进度',barrierDismissible:true,
-        onCancel:cancel.cancel,action:()=>inject<HistoryPlaybackService>().open(item,cancelToken:cancel));
-      switch(result) {
-        case HistoryPlaybackReady(:final args):
-          task.withContext((ctx)=>ctx.pushNamed('/video/', arguments:args));
-        case HistoryPlaybackUnavailable(:final reason):
-          KazumiDialog.showToast(message:reason);
-      }
-    },errorMessage:'暂时无法继续播放，请稍后重试');
-  }
+  Future<void> _play(History item) => resumeHistory(dialogs, item);
 
   @override
   Widget build(BuildContext context) {

@@ -116,6 +116,18 @@ class SourceHealth {
     if (history.length > 10) history.removeAt(0);
   }
 
+  /// Recent successful starts count more than a single fast measurement.
+  /// Unknown plugins keep their configured order ahead of failing ones.
+  double resumeRank(String name) {
+    final samples = _samples[name];
+    if (samples == null || samples.isEmpty) return 0;
+    final ok = samples.whereType<int>().toList();
+    if (ok.isEmpty) return 1;
+    final rate = (ok.length + 1) / (samples.length + 2);
+    final seconds = ok.reduce((a, b) => a + b) / ok.length / 1000;
+    return .5 - rate + seconds.clamp(0, 30) / 300;
+  }
+
   String summary(String source) {
     final samples = _samples[source];
     if (samples == null || samples.length < 2) return '';

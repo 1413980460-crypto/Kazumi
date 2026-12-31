@@ -37,6 +37,7 @@ import 'package:kazumi/services/plugin/rule_engine_models.dart'
 import 'package:kazumi/services/network/metered_network_service.dart';
 import 'package:kazumi/pages/settings/source_probe_settings.dart';
 import 'package:kazumi/services/video_source/source_probe.dart';
+import 'package:kazumi/services/player/resume_target.dart';
 import 'package:kazumi/services/video_source/source_probe_queue.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -91,15 +92,15 @@ class _SourceSheetState extends State<SourceSheet> with KazumiDialogOwner {
 
   late final String _keyword;
   late final String? _episodeLabel;
-  String? _lastEpisode(int id) {
+  History? _history;
+  History? _lastEpisode(int id) {
     if (!Platform.isAndroid || GStorage.getSetting(SettingsKeys.privateMode)) return null;
     final matches = inject<HistoryController>().histories.where((item) =>
         item.entryKind == HistoryEntryKind.online &&
         item.bangumiItem.id == id && item.lastWatchEpisode > 0);
     if (matches.isEmpty) return null;
     final last = matches.reduce((a,b) => a.lastWatchTime.isAfter(b.lastWatchTime) ? a : b);
-    final label = last.lastWatchEpisodeName.trim();
-    return label.isEmpty ? '第${last.lastWatchEpisode}集' : label;
+    return last;
   }
   late final PluginSearchService _searchService;
   late final _SourceCaptchaFlow _captchaFlow;
@@ -108,7 +109,8 @@ class _SourceSheetState extends State<SourceSheet> with KazumiDialogOwner {
   void initState() {
     super.initState();
     final item = widget.infoController.bangumiItem;
-    _episodeLabel = widget.switchLabel ?? _lastEpisode(item.id);
+    if (widget.switchLabel == null) _history = _lastEpisode(item.id);
+    _episodeLabel = widget.switchLabel ?? (_history == null ? null : historyLabel(_history!));
     _keyword = item.nameCn.isEmpty ? item.name : item.nameCn;
     _searchService = PluginSearchService(
       infoController: widget.infoController,
@@ -188,6 +190,14 @@ class _SourceSheetState extends State<SourceSheet> with KazumiDialogOwner {
             plugin.queryChapterRoads(searchItem.src, cancelToken: cancelToken),
       );
       if (roads.isEmpty) throw ChapterErrorException(plugin.name);
+      final history = _history;
+      final same = history?.adapterName == name && history?.lastSrc == searchItem.src;
+      final show = widget.infoController.bangumiItem;
+      final resume = history != null &&
+          (same || exactShow([searchItem], [show.nameCn, show.name]) != null)
+          ? resumePoint(history, roads, baseUrl: plugin.baseUrl, original: same,
+              testedPage: prepared == null ? null : testedPage)
+          : null;
       final args = OnlineVideoPlaybackArgs(
         bangumiItem: widget.infoController.bangumiItem,
         plugin: plugin,
@@ -195,6 +205,7 @@ class _SourceSheetState extends State<SourceSheet> with KazumiDialogOwner {
         src: searchItem.src,
         roads: roads,
         testedPage: prepared == null ? null : testedPage,
+        resume: resume,
       );
       task.withContext((context) {
         if (widget.switchLabel != null) {

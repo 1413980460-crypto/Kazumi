@@ -6,6 +6,7 @@ import 'package:kazumi/services/video_source/direct_video.dart';
 import 'package:kazumi/services/video_source/next_episode_hint.dart';
 import 'package:kazumi/services/platform/webview_feature_service.dart';
 import 'package:kazumi/services/player/playback_startup.dart';
+import 'package:kazumi/services/player/resume_target.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:kazumi/modules/roads/road_module.dart';
 import 'package:kazumi/pages/video/video_playback_args.dart';
@@ -153,6 +154,8 @@ abstract class _VideoPageController with Store implements Disposable {
   final IDownloadManager downloadManager;
 
   WebViewVideoSourceService? _videoSourceService;
+  VerifiedStart? _verifiedStart;
+  bool _resuming = false;
   NextEpisodeHint? _next;
   StreamSubscription<Duration>? _nextClock;
   AppLifecycleListener? _lifecycle;
@@ -210,6 +213,8 @@ abstract class _VideoPageController with Store implements Disposable {
     switch (args) {
       case OnlineVideoPlaybackArgs():
         bangumiItem = args.bangumiItem;
+        _verifiedStart = args.verifiedStart;
+        _resuming = args.resume != null;
         currentPlugin = args.plugin;
         title = args.title;
         src = args.src;
@@ -651,6 +656,10 @@ abstract class _VideoPageController with Store implements Disposable {
 
     final original = resolvedEpisode;
     var switched = false;
+    final resuming = _resuming;
+    _resuming = false;
+    final verified = _verifiedStart;
+    _verifiedStart = null;
     try {
       final params = await resolveWithRoadFallback<PlaybackInitParams>(
         roads: roadList,
@@ -674,6 +683,7 @@ abstract class _VideoPageController with Store implements Disposable {
           }
           return _openOnlineRoad(
             resolvedEpisode, offset, session, playerController, switched,
+            resuming: resuming, verified: switched ? null : verified,
           );
         },
       );
@@ -718,16 +728,23 @@ abstract class _VideoPageController with Store implements Disposable {
     int offset,
     AsyncSession session,
     PlayerController playerController,
-    bool switched,
-  ) async {
+    bool switched, {
+    required bool resuming,
+    VerifiedStart? verified,
+  }) async {
     final road = resolvedEpisode.roadIndex;
     final url = normalizeEpisodeUrl(currentPlugin.baseUrl, resolvedEpisode.pageUrl);
     KazumiLogger().i(
       'VideoResolve: start plugin=${currentPlugin.name} '
       'road=${road + 1} retry=$switched host=${Uri.tryParse(url)?.host}',
     );
-    final hint=_next?.take(currentPlugin,url,offset);
+    final next = _next?.take(currentPlugin,url,offset);
+    final hint = verified?.take(currentPlugin, url, offset,
+        MeteredNetworkService.transport.value) ?? next;
     if (hint != null) {
+      if (verified != null) {
+        KazumiLogger().i('Resume: opening verified stream at $offset seconds');
+      }
       try {
         return await _openResolved(hint,resolvedEpisode,session,playerController,switched);
       } on PlaybackOpenException {
@@ -739,6 +756,7 @@ abstract class _VideoPageController with Store implements Disposable {
     }
     final source = await _videoSourceService!.resolve(
       url, useLegacyParser: currentPlugin.useLegacyParser, offset: offset,
+      timeout: resuming ? const Duration(seconds: 10) : const Duration(seconds: 15),
     );
     return _openResolved(source,resolvedEpisode,session,playerController,switched);
   }

@@ -10,10 +10,7 @@ import 'package:kazumi/pages/collect/collect_controller.dart';
 import 'package:kazumi/pages/history/history_controller.dart';
 import 'package:kazumi/pages/history/history_list_view.dart';
 import 'package:kazumi/pages/history/history_record_tile.dart';
-import 'package:kazumi/services/player/history_playback_service.dart';
-import 'package:kazumi/services/plugin/rule_engine_models.dart'
-    show RuleCancelToken;
-import 'package:kazumi/utils/device.dart';
+import 'package:kazumi/pages/history/resume_playback.dart';
 
 class HistoryPage extends StatefulWidget {
   const HistoryPage({super.key, required this.controller});
@@ -164,29 +161,11 @@ class _HistoryCard extends StatefulWidget {
 
 class _HistoryCardState extends State<_HistoryCard> with KazumiDialogOwner {
   final CollectController _collectController = inject<CollectController>();
-  final HistoryPlaybackService _playbackService =
-      inject<HistoryPlaybackService>();
   bool _updatingCollect = false;
 
   Future<void> _play() async {
     if (widget.editing || widget.busy || dialogs.isRunning) return;
-    await dialogs.run((task) async {
-      final cancelToken = RuleCancelToken();
-      final result = await task.loading(
-        message: '获取中',
-        barrierDismissible: isDesktop(),
-        onCancel: cancelToken.cancel,
-        action: () =>
-            _playbackService.open(widget.history, cancelToken: cancelToken),
-      );
-      switch (result) {
-        case HistoryPlaybackReady(:final args):
-          task.withContext(
-              (context) => context.pushNamed('/video/', arguments: args));
-        case HistoryPlaybackUnavailable(:final reason):
-          KazumiDialog.showToast(message: reason);
-      }
-    }, errorMessage: '暂时无法继续播放，请稍后重试');
+    await resumeHistory(dialogs, widget.history);
   }
 
   Future<void> _changeCollect(CollectType type) async {

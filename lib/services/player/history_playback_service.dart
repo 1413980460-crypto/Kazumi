@@ -1,10 +1,13 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:kazumi/modules/download/download_module.dart';
 import 'package:kazumi/modules/history/history_module.dart';
 import 'package:kazumi/pages/download/download_controller.dart';
 import 'package:kazumi/pages/video/video_playback_args.dart';
-import 'package:kazumi/plugins/plugins.dart';
 import 'package:kazumi/plugins/plugins_controller.dart';
 import 'package:kazumi/services/logging/logger.dart';
+import 'package:kazumi/services/player/resume_target.dart';
 import 'package:kazumi/services/plugin/rule_engine_models.dart'
     show RuleCancelToken;
 import 'package:kazumi/utils/episode_url.dart';
@@ -62,22 +65,20 @@ class HistoryPlaybackService {
     if (history.lastSrc.isEmpty) {
       return null;
     }
-    Plugin? targetPlugin;
-    for (final plugin in _pluginsController.pluginList) {
-      if (plugin.name == history.adapterName) {
-        targetPlugin = plugin;
-        break;
-      }
-    }
-    if (targetPlugin == null) {
-      return null;
-    }
+    final targetPlugin = _pluginsController.pluginList
+        .where((p) => p.name == history.adapterName).firstOrNull;
+    if (targetPlugin == null || (cancelToken?.isCancelled ?? false)) return null;
+    final request = RuleCancelToken();
+    unawaited(cancelToken?.whenCancel.then((_) => request.cancel()));
     try {
-      final roads = await targetPlugin.queryChapterRoads(
-        history.lastSrc,
-        cancelToken: cancelToken,
-      );
-      if (roads.isEmpty) {
+      final lookup = targetPlugin.queryChapterRoads(history.lastSrc, cancelToken: request);
+      final roads = await (Platform.isAndroid
+          ? lookup.timeout(const Duration(seconds: 8)) : lookup);
+      if (roads.isEmpty || request.isCancelled) return null;
+      final resume = Platform.isAndroid ? resumePoint(history, roads,
+          baseUrl: targetPlugin.baseUrl, original: true) : null;
+      if (Platform.isAndroid && resume == null) {
+        KazumiLogger().i('Resume: no unique episode on ${targetPlugin.name}');
         return null;
       }
       return OnlineVideoPlaybackArgs(
@@ -88,10 +89,15 @@ class HistoryPlaybackService {
             : history.bangumiItem.nameCn,
         src: history.lastSrc,
         roads: roads,
+        resume: resume,
       );
-    } catch (_) {
-      KazumiLogger().w("QueryManager: failed to query roads");
+    } catch (error) {
+      if (!request.isCancelled) {
+        KazumiLogger().w('Resume: playlist ${targetPlugin.name} ${error.runtimeType}');
+      }
       return null;
+    } finally {
+      if (!request.isCancelled) request.cancel();
     }
   }
 

@@ -25,24 +25,38 @@ final class SourceProbe implements ProbeTask {
     this._firstFrame,
     this._modern, {
     this.owner,
+    this.onVerified,
+    this.firstRoadBudget,
     this.episodeLabel,
     this.useLegacyParser = false,
     this.budget = const Duration(seconds: 55),
   });
 
-  factory SourceProbe.forResult(Plugin p, String src, {String? episodeLabel}) => SourceProbe(
+  factory SourceProbe.forResult(
+    Plugin p,
+    String src, {
+    String? episodeLabel,
+    int startAtSeconds = 0,
+    Duration? firstRoadBudget,
+    void Function(VideoSource)? onVerified,
+  }) => SourceProbe(
     p.name,
     p.baseUrl,
     (token) => p.queryChapterRoads(src, cancelToken: token),
     WebViewVideoSourceService(),
-    (source, token) => probeFirstFrame(p, source, token),
+    (source, token) => probeFirstFrame(p, source, token, startAtSeconds: startAtSeconds),
     WebViewFeatureService.isDocumentStartScriptSupported,
     owner: p,
+    onVerified: onVerified,
+    firstRoadBudget: firstRoadBudget,
     episodeLabel: episodeLabel,
     useLegacyParser: p.useLegacyParser,
   );
 
   final Object? owner;
+  // Only the inline resume operation may hand its tested stream directly
+  // to the foreground player. ProbeState and history never store the URL.
+  final void Function(VideoSource)? onVerified;
   final String? episodeLabel;
   final String name;
   final String baseUrl;
@@ -51,6 +65,7 @@ final class SourceProbe implements ProbeTask {
   final Future<Duration> Function(VideoSource, RuleCancelToken) _firstFrame;
   final bool _modern;
   final Duration budget;
+  final Duration? firstRoadBudget;
   final bool useLegacyParser;
   final _token = RuleCancelToken();
 
@@ -107,6 +122,9 @@ final class SourceProbe implements ProbeTask {
         hasProgress: false,
         documentStart: _modern,
       );
+      final reserveAlternate = firstRoadBudget != null &&
+          alternateRoad(roads, baseUrl: baseUrl, road: initial, episode: episode,
+              preferSiteOrder: _modern) != null;
       return resolveWithRoadFallback<ProbeState>(
         roads: roads,
         baseUrl: baseUrl,
@@ -121,17 +139,22 @@ final class SourceProbe implements ProbeTask {
           update(state(phase = ProbePhase.resolving));
           final page = normalizeEpisodeUrl(baseUrl, roads[index].data[episode - 1]);
           if (!_webUrl(page)) throw const VideoSourceNotFoundException();
+          final firstLimit = reserveAlternate && index == initial ? firstRoadBudget : null;
+          final attempt = Stopwatch()..start();
           final media = await _resolver.resolve(
             page,
             useLegacyParser: useLegacyParser,
-            timeout: const Duration(seconds: 15),
+            timeout: firstLimit ?? const Duration(seconds: 15),
           );
           _check();
           if (!_webUrl(media.url)) throw const VideoSourceNotFoundException();
           update(state(phase = ProbePhase.starting));
           final beforeOpen = clock.elapsed;
-          final toFrame = await _firstFrame(media, _token);
+          final toFrame = firstLimit == null
+              ? await _firstFrame(media, _token)
+              : await _firstFrameWithin(media, firstLimit - attempt.elapsed);
           _check();
+          onVerified?.call(media);
           return state(
             ProbePhase.ready,
             page: page,
@@ -162,6 +185,25 @@ final class SourceProbe implements ProbeTask {
     }
     KazumiLogger().i('SourceProbe: $name ${result.phase.name} ${result.label}');
     return result;
+  }
+
+  /// End only this line's muted player when its time runs out. The shared
+  /// probe token must remain usable for the next matching line.
+  Future<Duration> _firstFrameWithin(VideoSource media, Duration remaining) async {
+    if (remaining <= Duration.zero) {
+      throw const PlaybackOpenException(timedOut: true);
+    }
+    final line = RuleCancelToken();
+    unawaited(_token.whenCancel.then((_) {
+      if (!line.isCancelled) line.cancel();
+    }));
+    try {
+      return await _firstFrame(media, line).timeout(remaining, onTimeout: () {
+        throw const PlaybackOpenException(timedOut: true);
+      });
+    } finally {
+      if (!line.isCancelled) line.cancel();
+    }
   }
 }
 

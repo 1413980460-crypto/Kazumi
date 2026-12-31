@@ -28,7 +28,7 @@ class ProbePlaylist {
   }
 }
 
-String _episodeKey(String text) {
+String episodeLabelKey(String text) {
   final s = text.trim().toLowerCase().replaceAll(RegExp(r'\s+'), '');
   final n = RegExp(r'^(?:第|ep\.?)?0*([1-9]\d*)(?:集|话|話)?$').firstMatch(s);
   return n == null ? s : '#${n[1]}';
@@ -39,7 +39,7 @@ String _episodeKey(String text) {
 ({int road, int episode})? matchEpisode(
   List<Road> roads, String label, {int? preferredRoad}
 ) {
-  final key = _episodeKey(label);
+  final key = episodeLabelKey(label);
   if (key.isEmpty) return null;
   for (final i in <int>{
     if (preferredRoad != null && preferredRoad >= 0 && preferredRoad < roads.length)
@@ -49,7 +49,7 @@ String _episodeKey(String text) {
     final row = roads[i];
     final matches = [
       for (var j = 0; j < row.identifier.length; ++j)
-        if (_episodeKey(row.identifier[j]) == key) j
+        if (episodeLabelKey(row.identifier[j]) == key) j
     ];
     if (matches.length != 1) continue;
     final j = matches.single;
