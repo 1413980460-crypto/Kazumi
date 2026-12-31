@@ -3,6 +3,8 @@ import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 
 import 'package:kazumi/bean/appbar/sys_app_bar.dart';
+import 'package:kazumi/bean/widget/tablet_layout.dart';
+import 'package:kazumi/pages/my/my_tablet_view.dart';
 import 'package:kazumi/pages/menu/route_visibility.dart';
 import 'package:kazumi/pages/my/my_compact_view.dart';
 import 'package:kazumi/pages/my/my_controller.dart';
@@ -74,11 +76,13 @@ class _MyPageState extends State<MyPage> {
   @override
   Widget build(BuildContext context) {
     // Follows the navigation shell, so both switch in the same frame.
+    final tablet = useTabletLayout(context);
     final wide = MediaQuery.orientationOf(context) == Orientation.landscape;
     return Scaffold(
       appBar: SysAppBar(
-        toolbarHeight: wide ? 72 : 64,
-        title: wide
+        toolbarHeight: tablet ? 56 : wide ? 72 : 64,
+        titleSpacing: tablet ? 24 : null,
+        title: tablet ? const TabletTitle('我的') : wide
             ? Padding(
                 padding: const EdgeInsets.only(
                     left: MySpaceView.inset - NavigationToolbar.kMiddleSpacing),
@@ -97,6 +101,19 @@ class _MyPageState extends State<MyPage> {
               ),
         needTopOffset: false,
         actions: [
+          if (tablet) ...[
+            IconButton(
+              tooltip: '关于 Kazumi',
+              icon: const Icon(Icons.info_outline_rounded, size: 19),
+              onPressed: () => _open(MyDestination.about),
+            ),
+            const SizedBox(width: 4),
+            Padding(
+              padding: const EdgeInsets.only(right: 24),
+              child: TabletAction(icon: Icons.tune_rounded, label: '设置',
+                tooltip: '全部设置', onPressed: () => context.pushNamed('/settings/')),
+            ),
+          ] else
           Padding(
             padding: EdgeInsets.only(
                 right: isDesktop()
@@ -115,7 +132,11 @@ class _MyPageState extends State<MyPage> {
         bottom: false,
         child: Observer(builder: (context) {
           final stats = widget.controller.watchStats;
-          return wide
+          if (tablet) {
+              return MyTabletView(stats: stats, onOpen: _open,
+                ruleCount: widget.pluginsController.pluginList.length);
+            }
+            return wide
               ? MySpaceView(stats: stats, onOpen: _open)
               : MyCompactView(
                   stats: stats,

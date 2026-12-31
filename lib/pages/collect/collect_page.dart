@@ -7,6 +7,7 @@ import 'package:flutter_modular/flutter_modular.dart';
 import 'package:kazumi/bean/appbar/sys_app_bar.dart';
 import 'package:kazumi/bean/dialog/dialog_helper.dart';
 import 'package:kazumi/bean/widget/state_presentation.dart';
+import 'package:kazumi/bean/widget/tablet_layout.dart';
 import 'package:kazumi/modules/bangumi/bangumi_item.dart';
 import 'package:kazumi/modules/bangumi/sync_priority.dart';
 import 'package:kazumi/modules/collect/collect_layout.dart';
@@ -105,11 +106,14 @@ class _CollectPageState extends State<CollectPage> with KazumiDialogOwner {
 
   @override
   Widget build(BuildContext context) {
+    final tablet = useTabletLayout(context);
+    final sync = _syncDialogOpen || _pendingIds.isNotEmpty ? null : _sync;
     return Scaffold(
       appBar: SysAppBar(
         needTopOffset: false,
-        toolbarHeight: 72,
-        title: Text(
+        toolbarHeight: tablet ? 56 : 72,
+        titleSpacing: tablet ? 24 : null,
+        title: tablet ? const TabletTitle('追番') : Text(
           '追番',
           style: Theme.of(
             context,
@@ -117,15 +121,13 @@ class _CollectPageState extends State<CollectPage> with KazumiDialogOwner {
         ),
         actions: [
           Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: Tooltip(
+            padding: EdgeInsets.only(right: tablet ? 24 : 8),
+            child: tablet ? TabletAction(icon: Icons.sync_rounded, label: '同步',
+                tooltip: '同步收藏', onPressed: sync)
+              : Tooltip(
               message: '同步收藏',
               child: StateActionButton.tonal(
-                text: '同步',
-                onPressed: _syncDialogOpen || _pendingIds.isNotEmpty
-                    ? null
-                    : _sync,
-                icon: Icons.sync_rounded,
+                text: '同步', onPressed: sync, icon: Icons.sync_rounded,
               ),
             ),
           ),
@@ -142,6 +144,7 @@ class _CollectPageState extends State<CollectPage> with KazumiDialogOwner {
                 : const <int, String?>{};
             return CollectLibraryView(
               entries: collectController.collectibles.toList(),
+                onFindShows: () => context.pushNamed('/search/'),
               ratingLabelOf: (item) => ratings[item.id],
               showRating: showRating,
               layout: _layout,

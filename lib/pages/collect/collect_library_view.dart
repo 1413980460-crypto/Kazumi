@@ -5,6 +5,7 @@ import 'package:kazumi/bean/card/network_img_layer.dart';
 import 'package:kazumi/bean/widget/connected_button_group.dart';
 import 'package:kazumi/bean/widget/empty_state_widget.dart';
 import 'package:kazumi/bean/widget/kazumi_menu.dart';
+import 'package:kazumi/bean/widget/tablet_layout.dart';
 import 'package:kazumi/bean/widget/tonal_card.dart';
 import 'package:kazumi/modules/bangumi/bangumi_item.dart';
 import 'package:kazumi/modules/collect/collect_layout.dart';
@@ -31,6 +32,7 @@ class CollectLibraryView extends StatefulWidget {
     required this.entries,
     required this.showRating,
     required this.onOpen,
+    this.onFindShows,
     required this.onChangeType,
     required this.canEdit,
     required this.layout,
@@ -42,6 +44,7 @@ class CollectLibraryView extends StatefulWidget {
   final String? Function(BangumiItem) ratingLabelOf;
   final bool showRating;
   final ValueChanged<BangumiItem> onOpen;
+  final VoidCallback? onFindShows;
   final void Function(BangumiItem, CollectType) onChangeType;
   final bool Function(BangumiItem) canEdit;
   final CollectLayout layout;
@@ -167,14 +170,16 @@ class _CollectLibraryViewState extends State<CollectLibraryView>
         focusNode: _libraryFocus,
         autofocus: true,
         child: LayoutBuilder(builder: (context, constraints) {
+          final tablet = useTabletLayout(context);
           final compact = constraints.maxWidth < 600;
           final paged = mobile &&
               MediaQuery.orientationOf(context) == Orientation.portrait;
           final width = constraints.maxWidth.clamp(0.0, 1560.0);
           final inset =
-              (constraints.maxWidth - width) / 2 + (compact ? 16.0 : 32.0);
+              (constraints.maxWidth - width) / 2 + (tablet ? 24.0 : compact ? 16.0 : 32.0);
           final contentWidth = constraints.maxWidth - inset * 2;
-          final header = _header(query, compact: compact);
+          final header = tablet ? _tabletHeader(query, contentWidth)
+              : _header(query, compact: compact);
           return PageStorage(
             bucket: _resultsStorage,
             child: NotificationListener<ScrollUpdateNotification>(
@@ -227,6 +232,54 @@ class _CollectLibraryViewState extends State<CollectLibraryView>
         }),
       ),
     );
+  }
+
+  Widget _tabletHeader(CollectLibraryQuery query, double width) {
+    final colors = Theme.of(context).colorScheme;
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final stacked = width < 500 || scale > 1.35;
+    final tabs = _CollectCategories(
+      controller: _tabController, selected: _selectedType,
+      count: query.count, dense: true,
+    );
+    final controls = [
+      _CollectSortMenu(
+        value: _sort, showLabel: width >= 665 && scale <= 1.15,
+        onChanged: (value) => setState(() {
+          _sort = value;
+          _resetResults();
+        }),
+      ),
+      IconButton(
+        tooltip: _searchExpanded || _query.isNotEmpty ? '收起搜索' : '搜索收藏',
+        isSelected: _searchExpanded || _query.isNotEmpty,
+        selectedIcon: const Icon(Icons.search_off_rounded),
+        icon: const Icon(Icons.search_rounded), iconSize: 19,
+        onPressed: _searchExpanded || _query.isNotEmpty ? _closeSearch : _focusSearch,
+      ),
+      Container(width: 1, height: 16, color: colors.outlineVariant),
+      const SizedBox(width: 4),
+      _CollectLayoutSwitch(value: widget.layout, dense: true,
+        onChanged: (layout) {
+          if (layout != widget.layout) _resetResults();
+          widget.onLayoutChanged(layout);
+        }),
+    ];
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (stacked) tabs,
+      Row(children: [
+        if (!stacked) Expanded(child: tabs),
+        if (stacked) Expanded(child: _countLabel(query))
+        else if (width >= 640 && scale <= 1.15)
+          Padding(padding: const EdgeInsets.only(right: 12), child: _countLabel(query)),
+        ...controls,
+      ]),
+      if (_searchExpanded || _query.isNotEmpty) ...[
+        const SizedBox(height: 6),
+        _searchBar(),
+      ],
+      const SizedBox(height: 12),
+    ]);
   }
 
   Widget _header(CollectLibraryQuery query, {required bool compact}) {
@@ -317,7 +370,8 @@ class _CollectLibraryViewState extends State<CollectLibraryView>
         child: SearchBar(
           controller: _searchController,
           focusNode: _searchFocus,
-          leading: const Icon(Icons.search_rounded, size: 22),
+          leading: Icon(Icons.search_rounded, size: useTabletLayout(context) ? 18 : 22),
+          hintText: useTabletLayout(context) ? '搜索我的追番' : null,
           trailing: [
             if (_query.isNotEmpty)
               IconButton(
@@ -389,7 +443,7 @@ class _CollectLibraryViewState extends State<CollectLibraryView>
       1.0,
       double.infinity,
     );
-    final minWidth = 300 + 160 * (textScale - 1);
+    final minWidth = (useTabletLayout(context) ? 264 : 300) + 160 * (textScale - 1);
     final preferredWidth = 400 + 160 * (textScale - 1);
     final maxColumns = ((contentWidth + spacing) / (minWidth + spacing))
         .floor()
@@ -451,14 +505,14 @@ class _CollectLibraryViewState extends State<CollectLibraryView>
     required CollectType? type,
   }) {
     final portrait = MediaQuery.orientationOf(context) == Orientation.portrait;
-    final spacing = portrait ? (contentWidth < 600 ? 8.0 : 12.0) : 16.0;
+    final tablet = useTabletLayout(context);
+    final spacing = tablet ? 12.0 : portrait ? (contentWidth < 600 ? 8.0 : 12.0) : 16.0;
     final scaler = MediaQuery.textScalerOf(context);
     final textScale = (scaler.scale(14) / 14).clamp(1.0, double.infinity);
-    final minWidth =
-        (contentWidth < 600 ? 136.0 : 172.0) + 32 * (textScale - 1);
-    final columns = portrait
+    final minWidth = (tablet ? 126.0 : contentWidth < 600 ? 136.0 : 172.0) + 32 * (textScale - 1);
+    final columns = !tablet && portrait
         ? 3
-        : ((contentWidth + spacing) / (minWidth + spacing)).floor().clamp(1, 6);
+        : ((contentWidth + spacing) / (minWidth + spacing)).floor().clamp(1, tablet ? 8 : 6);
     final width = (contentWidth - spacing * (columns - 1)) / columns;
     final metrics = _CollectPosterMetrics(context, width);
     final layouts = [
@@ -508,6 +562,39 @@ class _CollectLibraryViewState extends State<CollectLibraryView>
         CollectType.abandoned => '没有弃追的番剧',
         _ => '还没有收藏的番剧',
       };
+    }
+    if (useTabletLayout(context)) {
+      final colors = Theme.of(context).colorScheme;
+      final showAll = !searching && matchCount > 0;
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 44, height: 44,
+              decoration: BoxDecoration(
+                color: colors.primary.withValues(alpha: .1),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Icon(searching ? Icons.search_off_rounded : Icons.bookmarks_outlined,
+                  size: 21, color: colors.primary),
+            ),
+            const SizedBox(height: 12),
+            Semantics(liveRegion: true, header: true, child: Text(title,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(fontSize: 15,
+                fontWeight: FontWeight.w600))),
+            if (searching || showAll || widget.onFindShows != null)
+              TextButton.icon(
+                onPressed: searching ? _closeSearch : showAll
+                    ? () => _tabController.animateTo(0) : widget.onFindShows,
+                icon: Icon(searching ? Icons.close_rounded : showAll
+                    ? Icons.view_list_rounded : Icons.search_rounded, size: 16),
+                label: Text(searching ? '清除搜索' : showAll ? '查看全部' : '搜索番剧'),
+              ),
+          ]),
+        ),
+      );
     }
     return GeneralEmptyState(
       icon: searching ? Icons.search_off_rounded : Icons.video_library_outlined,

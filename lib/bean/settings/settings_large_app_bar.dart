@@ -42,8 +42,10 @@ class SettingsLargeAppBar extends StatelessWidget {
         !embedded &&
         isDesktop() &&
         !DesktopWindowConfig.showWindowButton;
-    final toolbarHeight =
-        _toolbarHeight + (embedded ? 0 : EmbeddedNativeControlArea.offset);
+    final dense = SettingsPaneScope.compactControls(context);
+    final toolbarHeight = dense && subtitle == null && searchField == null
+        ? (scale * 22 + 20).clamp(48.0, double.infinity)
+        : _toolbarHeight + (embedded ? 0 : EmbeddedNativeControlArea.offset);
     final headline = 44 * scale + (subtitle == null ? 0 : 24 * scale) + 20;
     final small = embedded || searchField != null;
     Widget control(Widget child) =>
@@ -74,7 +76,11 @@ class SettingsLargeAppBar extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(title),
+                          Text(title, maxLines: dense ? 1 : null,
+                            overflow: dense ? TextOverflow.ellipsis : null,
+                            style: dense ? text.titleMedium?.copyWith(
+                              fontSize: 16, fontWeight: FontWeight.w700,
+                            ) : null),
                       if (embedded && subtitle != null)
                         Text(
                           subtitle!,

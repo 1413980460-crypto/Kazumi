@@ -285,6 +285,7 @@ class _CollectListTile extends StatelessWidget {
     final colors = theme.colorScheme;
     final item = entry.bangumiItem;
     final title = CollectLibraryQuery.titleOf(entry);
+    final dense = useTabletLayout(context);
     final airDate = DateTime.tryParse(item.airDate);
     final rating = this.rating;
     final metadata = [
@@ -304,15 +305,15 @@ class _CollectListTile extends StatelessWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 16, 8),
+            padding: dense ? const EdgeInsets.fromLTRB(10, 10, 12, 8) : const EdgeInsets.fromLTRB(12, 12, 16, 8),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 ExcludeSemantics(
                   child: IgnorePointer(
                     child: SizedBox(
-                      width: 80,
-                      height: 120,
+                      width: dense ? 60 : 80,
+                      height: dense ? 90 : 120,
                       child: _CollectCover(
                         item: item,
                         borderRadius: BorderRadius.circular(8),
@@ -329,9 +330,9 @@ class _CollectListTile extends StatelessWidget {
                       ExcludeSemantics(
                         child: IgnorePointer(
                           child: ConstrainedBox(
-                            constraints: const BoxConstraints(minHeight: 76),
+                            constraints: BoxConstraints(minHeight: dense ? 45 : 76),
                             child: Padding(
-                              padding: const EdgeInsets.only(top: 4, bottom: 8),
+                              padding: EdgeInsets.only(top: dense ? 1 : 4, bottom: dense ? 0 : 8),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
@@ -342,12 +343,13 @@ class _CollectListTile extends StatelessWidget {
                                     style: theme.textTheme.titleMedium
                                         ?.copyWith(
                                           fontWeight: FontWeight.w700,
+                                      fontSize: dense ? 14 : null,
                                           height: 1.35,
                                         ),
                                   ),
                                   if (metadata.isNotEmpty)
                                     Padding(
-                                      padding: const EdgeInsets.only(top: 8),
+                                      padding: EdgeInsets.only(top: dense ? 4 : 8),
                                       child: Text(
                                         metadata.join('  ·  '),
                                         style: theme.textTheme.bodySmall
@@ -444,6 +446,23 @@ class _CollectEntryMenu extends StatelessWidget {
         ),
       ],
       builder: (context, toggle) {
+        if (showStatusLabel && useTabletLayout(context)) {
+          return Tooltip(
+            message: '调整《$title》的观看状态',
+            child: TextButton.icon(
+              style: TextButton.styleFrom(
+                backgroundColor: colors.primary.withValues(alpha: .1),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                minimumSize: const Size(48, 28),
+                tapTargetSize: MaterialTapTargetSize.padded,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              onPressed: toggle, iconAlignment: IconAlignment.end,
+              label: Text(type.label, style: const TextStyle(fontSize: 12)),
+              icon: const Icon(Icons.expand_more_rounded, size: 15),
+            ),
+          );
+        }
         return showStatusLabel
             ? Tooltip(
                 message: '调整《$title》的观看状态',

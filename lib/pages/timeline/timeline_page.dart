@@ -12,6 +12,7 @@ import 'package:kazumi/bean/widget/empty_state_widget.dart';
 import 'package:kazumi/bean/widget/loading_indicator.dart';
 import 'package:kazumi/bean/widget/split_list_row.dart';
 import 'package:kazumi/bean/widget/state_presentation.dart';
+import 'package:kazumi/bean/widget/tablet_layout.dart';
 import 'package:kazumi/modules/bangumi/bangumi_item.dart';
 import 'package:kazumi/pages/timeline/timeline_controller.dart';
 import 'package:kazumi/services/storage/storage.dart';
@@ -150,13 +151,17 @@ class _TimelinePageState extends State<TimelinePage> {
     final theme = Theme.of(context);
     final scaler = MediaQuery.textScalerOf(context);
     return LayoutBuilder(builder: (context, constraints) {
+      final tablet = useTabletLayout(context);
       final narrowPortrait = constraints.maxWidth < 600 &&
           constraints.maxHeight > constraints.maxWidth;
+      final dockWeek = tablet || narrowPortrait;
       final sidePadding = constraints.maxWidth < 600 ? 16.0 : 24.0;
       final contentWidth =
           (constraints.maxWidth - sidePadding * 2).clamp(0.0, 1280.0);
       final inset = (constraints.maxWidth - contentWidth) / 2;
-      final minCardWidth = scaler.scale(16) > 24 ? 440.0 : 340.0;
+      final minCardWidth = tablet
+          ? 222.0 + (scaler.scale(14) - 14).clamp(0, 30) * 8
+          : scaler.scale(16) > 24 ? 440.0 : 340.0;
       final columns =
           ((contentWidth + 12) / (minCardWidth + 12)).floor().clamp(1, 3);
       return Observer(builder: (context) {
@@ -166,13 +171,15 @@ class _TimelinePageState extends State<TimelinePage> {
         final calendar = _controller.filterCalendar(watchingIds);
         final today = DateTime.now();
         final currentSeason = isSameSeason(_controller.selectedDate, today);
-        final weekHeight = _TimelineWeekSelector.heightFor(scaler) + 16;
+        final weekGap = tablet ? 12.0 : 16.0;
+        final weekHeight = _TimelineWeekSelector.heightFor(scaler, dense: tablet) + weekGap;
         final weekSelector = SafeArea(
           top: false,
           bottom: false,
           child: Padding(
-            padding: EdgeInsets.fromLTRB(inset, 0, inset, 16),
+            padding: EdgeInsets.fromLTRB(inset, 0, inset, weekGap),
             child: _TimelineWeekSelector(
+                dense: tablet,
               counts: calendar.map((day) => day.length).toList(),
               todayIndex: currentSeason ? today.weekday - 1 : null,
               isLoading: loading || failed,
@@ -213,6 +220,7 @@ class _TimelinePageState extends State<TimelinePage> {
                               columns: columns,
                               inset: inset,
                               compact: narrowPortrait,
+                            dense: tablet,
                             ),
                         ],
                       ),
@@ -221,11 +229,20 @@ class _TimelinePageState extends State<TimelinePage> {
         return Scaffold(
           appBar: SysAppBar(
             needTopOffset: false,
-            toolbarHeight: 72,
-            notificationPredicate: narrowPortrait
+            toolbarHeight: tablet ? 56 : 72,
+            titleSpacing: tablet ? inset : null,
+            notificationPredicate: dockWeek
                 ? (notification) => notification.metrics.axis == Axis.vertical
                 : defaultScrollNotificationPredicate,
-            title: narrowPortrait
+            title: tablet
+                ? Row(children: [
+                    const Flexible(child: TabletTitle('时间表')),
+                    const SizedBox(width: 16),
+                    Container(width: 1, height: 16, color: theme.colorScheme.outlineVariant),
+                    const SizedBox(width: 8),
+                    Flexible(flex: 3, child: _buildSeasonPicker(context, loading: loading, inAppBar: true)),
+                  ])
+                : narrowPortrait
                 ? _buildSeasonPicker(context, loading: loading, inAppBar: true)
                 : Text(
                     '时间表',
@@ -235,7 +252,7 @@ class _TimelinePageState extends State<TimelinePage> {
             actions: [
               Padding(
                 padding: EdgeInsets.only(
-                    right: narrowPortrait ? (isDesktop() ? 8 : inset) : 12),
+                    right: tablet ? inset : narrowPortrait ? (isDesktop() ? 8 : inset) : 12),
                 child: _TimelineOptionsButton(
                   availableWidth: constraints.maxWidth,
                   sort: _controller.sort,
@@ -244,14 +261,14 @@ class _TimelinePageState extends State<TimelinePage> {
                 ),
               ),
             ],
-            bottom: narrowPortrait
+            bottom: dockWeek
                 ? PreferredSize(
                     preferredSize: Size.fromHeight(weekHeight),
                     child: weekSelector,
                   )
                 : null,
           ),
-          body: narrowPortrait
+          body: dockWeek
               ? content
               : NestedScrollView(
                   key: ObjectKey(_dayOffsets),
@@ -329,7 +346,9 @@ class _TimelinePageState extends State<TimelinePage> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final label = _seasonLabel(_controller.selectedDate);
-    final style = inAppBar
+    final tablet = inAppBar && useTabletLayout(context);
+    final style = tablet ? theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)
+        : inAppBar
         ? theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)
         : theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w500);
     return Semantics(
@@ -344,7 +363,7 @@ class _TimelinePageState extends State<TimelinePage> {
           onTap: loading ? null : () => _showSeasonBottomSheet(context),
           borderRadius: BorderRadius.circular(20),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
+            padding: EdgeInsets.symmetric(vertical: tablet ? 12 : 8, horizontal: tablet ? 8 : 0),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -352,11 +371,11 @@ class _TimelinePageState extends State<TimelinePage> {
                   child: Text(label,
                       maxLines: inAppBar ? 1 : null,
                       overflow: inAppBar ? TextOverflow.ellipsis : null,
-                      style: style?.copyWith(color: colors.onSurface)),
+                      style: style?.copyWith(color: tablet ? colors.onSurfaceVariant : colors.onSurface)),
                 ),
                 SizedBox(width: inAppBar ? 4 : 12),
                 if (inAppBar)
-                  const Icon(Icons.expand_more_rounded)
+                  Icon(Icons.expand_more_rounded, size: tablet ? 17 : null)
                 else
                   CircleAvatar(
                     radius: 18,
@@ -400,10 +419,11 @@ class _TimelinePageState extends State<TimelinePage> {
     required int columns,
     required double inset,
     required bool compact,
+    required bool dense,
   }) {
     final cardHeight = BangumiTimelineCard.heightFor(
         MediaQuery.textScalerOf(context),
-        compact: compact);
+        compact: compact, dense: dense);
     final rawCalendar = _controller.bangumiCalendar;
     final filteredOut = day < rawCalendar.length && rawCalendar[day].isNotEmpty;
     return CustomScrollView(
@@ -415,7 +435,8 @@ class _TimelinePageState extends State<TimelinePage> {
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: inset),
               child: GeneralEmptyState(
-                icon: filteredOut
+                compact: dense,
+                  icon: filteredOut
                     ? Icons.filter_alt_off_rounded
                     : Icons.event_available_rounded,
                 title: filteredOut ? '没有符合筛选的番剧' : '这一天暂无放送',
@@ -435,7 +456,7 @@ class _TimelinePageState extends State<TimelinePage> {
             sliver: SliverGrid(
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: columns,
-                mainAxisSpacing: 12,
+                mainAxisSpacing: dense ? 10 : 12,
                 crossAxisSpacing: 12,
                 mainAxisExtent: cardHeight,
               ),
@@ -444,6 +465,7 @@ class _TimelinePageState extends State<TimelinePage> {
                   final item = items[index];
                   return BangumiTimelineCard(
                     key: ValueKey(item.id),
+                    dense: dense,
                     bangumiItem: item,
                     compact: compact,
                     showRating: _showRating,

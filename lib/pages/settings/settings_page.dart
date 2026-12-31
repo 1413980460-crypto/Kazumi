@@ -5,6 +5,7 @@ import 'package:kazumi/bean/appbar/sys_app_bar.dart';
 import 'package:kazumi/bean/settings/settings_detail_scaffold.dart';
 import 'package:kazumi/bean/settings/settings_list.dart';
 import 'package:kazumi/bean/widget/content_section.dart';
+import 'package:kazumi/bean/widget/tablet_layout.dart';
 import 'package:kazumi/pages/settings/player_settings.dart';
 import 'package:kazumi/utils/constants.dart';
 
@@ -232,13 +233,20 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, constraints) {
       final wide = constraints.maxWidth > LayoutBreakpoint.compact['width']!;
+      final tablet = wide && useTabletLayout(context);
+      final railWidth = tablet ? (constraints.maxWidth * .235).clamp(166.0, 216.0) : 280.0;
       return NavigatorPopHandler<Object?>(
         onPopWithResult: (_) => _goBack(),
         child: Scaffold(
           appBar: wide
               ? SysAppBar(
-                  title: const Text('设置'),
-                  leading: BackButton(onPressed: _exitSettings),
+                  toolbarHeight: tablet ? 52 : null,
+                  titleSpacing: tablet ? 0 : null,
+                  title: tablet ? const TabletTitle('设置') : const Text('设置'),
+                  leading: BackButton(
+                    onPressed: _exitSettings,
+                    style: tablet ? IconButton.styleFrom(iconSize: 20) : null,
+                  ),
                 )
               : null,
           body: SafeArea(
@@ -248,13 +256,18 @@ class _SettingsPageState extends State<SettingsPage> {
               children: [
                 // Keep the outlet at the same tree position on resize.
                 SizedBox(
-                  width: wide ? 280 : 0,
+                    width: wide ? railWidth : 0,
                   child: Offstage(
                     offstage: !wide,
-                    child: _SettingsRail(
-                      selectedPath: _selectedCategoryPath,
-                      onSelect: _replaceCategory,
-                    ),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(border: tablet ? BorderDirectional(
+                          end: BorderSide(color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: .40)),
+                        ) : null),
+                        child: _SettingsRail(
+                          selectedPath: _selectedCategoryPath,
+                          onSelect: _replaceCategory,
+                        ),
+                      ),
                   ),
                 ),
                 Expanded(
@@ -323,6 +336,7 @@ class _SettingsRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tablet = useTabletLayout(context);
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
       child: ListView(
@@ -331,8 +345,12 @@ class _SettingsRail extends StatelessWidget {
           for (final group in _settingsGroups) ...[
             if (group.title != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(28, 16, 28, 8),
-                child: SectionHeader(title: Text(group.title!)),
+                padding: tablet ? const EdgeInsets.fromLTRB(20, 12, 12, 4)
+                    : const EdgeInsets.fromLTRB(28, 16, 28, 8),
+                child: tablet ? Semantics(header: true, child: Text(group.title!,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w600, color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ))) : SectionHeader(title: Text(group.title!)),
               ),
             for (final category in group.categories)
               _RailDestination(
@@ -362,6 +380,44 @@ class _RailDestination extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    if (useTabletLayout(context)) {
+      final foreground = selected ? colorScheme.primary : colorScheme.onSurfaceVariant;
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Semantics(
+          selected: selected, button: true,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onTap,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Ink(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: selected ? colorScheme.primary.withValues(alpha: .12) : null,
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: Row(children: [
+                      Icon(category.icon, size: 18, color: foreground),
+                      const SizedBox(width: 11),
+                      Expanded(child: Text(category.label,
+                        style: textTheme.labelLarge?.copyWith(
+                          color: foreground, fontSize: 14,
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        ))),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final foreground = selected
         ? colorScheme.onSecondaryContainer
         : colorScheme.onSurfaceVariant;

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:kazumi/bean/appbar/sys_app_bar.dart';
+import 'package:kazumi/bean/widget/tablet_layout.dart';
 
 class SettingsPaneScope extends InheritedWidget {
   const SettingsPaneScope({
@@ -17,6 +18,11 @@ class SettingsPaneScope extends InheritedWidget {
   static SettingsPaneScope? of(BuildContext context) {
     return context.dependOnInheritedWidgetOfExactType<SettingsPaneScope>();
   }
+
+  /// Scope dense controls to a two-pane Android settings route. The player
+  /// also uses these controls in a separate sheet.
+  static bool compactControls(BuildContext context) =>
+      (of(context)?.embedded ?? false) && useTabletLayout(context);
 
   bool hasBackButton(BuildContext context) =>
       !embedded ||
@@ -51,7 +57,7 @@ class SettingsDetailScaffold extends StatelessWidget {
         backgroundColor: Colors.transparent,
         scrolledUnderElevation: 0,
         automaticallyImplyLeading: false,
-        toolbarHeight: 64,
+        toolbarHeight: SettingsPaneScope.compactControls(context) ? 48 : 64,
         leading: scope.hasBackButton(context)
             ? BackButton(onPressed: scope.onBack)
             : null,

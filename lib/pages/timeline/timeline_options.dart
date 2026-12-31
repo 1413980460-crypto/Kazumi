@@ -33,6 +33,12 @@ class _TimelineOptionsButton extends StatelessWidget {
     );
     final summary = '${sort.label}，'
         '${filterCount > 0 ? '已启用 $filterCount 项筛选' : '未启用筛选'}';
+    if (useTabletLayout(context)) {
+      return TabletAction(
+        icon: Icons.tune_rounded, label: sort.label, badge: filterCount,
+        tooltip: '$_timelineOptionsTitle，$summary', onPressed: onPressed,
+      );
+    }
     final icon = Badge(
       isLabelVisible: filterCount > 0,
       label: Text('$filterCount'),

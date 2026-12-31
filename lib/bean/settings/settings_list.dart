@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:kazumi/bean/settings/settings_detail_scaffold.dart';
 import 'package:kazumi/bean/settings/settings_large_app_bar.dart';
 import 'package:kazumi/bean/widget/content_section.dart';
 import 'package:kazumi/bean/widget/split_list_row.dart';
@@ -28,16 +29,17 @@ class SettingsListPage extends StatelessWidget {
           SettingsLargeAppBar(title: title, subtitle: subtitle, actions: [
             if (onReset != null)
               IconButton(
-                icon: const Icon(Icons.settings_backup_restore_rounded),
+                icon: Icon(Icons.settings_backup_restore_rounded,
+                  size: SettingsPaneScope.compactControls(context) ? 19 : null),
                 tooltip: '恢复默认',
                 onPressed: onReset,
               ),
           ]),
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            padding: EdgeInsets.fromLTRB(16, SettingsPaneScope.compactControls(context) ? 4 : 8, 16, 24),
             sliver: SliverList.separated(
               itemCount: sections.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 24),
+              separatorBuilder: (_, _) => SizedBox(height: SettingsPaneScope.compactControls(context) ? 16 : 24),
               itemBuilder: (context, index) => Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 1000),
@@ -134,13 +136,16 @@ class SettingsTileFrame extends StatelessWidget {
   final bool twoLine;
 
   @override
-  Widget build(BuildContext context) => ConstrainedBox(
-        constraints: BoxConstraints(minHeight: twoLine ? 72 : 56),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: child,
-        ),
-      );
+  Widget build(BuildContext context) {
+    final dense = SettingsPaneScope.compactControls(context);
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: dense ? (twoLine ? 60 : 48) : (twoLine ? 72 : 56)),
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: 16, vertical: dense && !twoLine ? 4 : 8),
+        child: child,
+      ),
+    );
+  }
 }
 
 class _TileLabel extends StatelessWidget {
@@ -159,6 +164,7 @@ class _TileLabel extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final disabled = enabled ? null : _disabledOn(context);
+    final dense = SettingsPaneScope.compactControls(context);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -166,13 +172,15 @@ class _TileLabel extends StatelessWidget {
       children: [
         DefaultTextStyle.merge(
           style: textTheme.bodyLarge
-              ?.copyWith(color: disabled ?? colorScheme.onSurface),
+              ?.copyWith(color: disabled ?? colorScheme.onSurface,
+                  fontSize: dense ? 14 : null, fontWeight: dense ? FontWeight.w500 : null),
           child: title,
         ),
         if (description != null)
           DefaultTextStyle.merge(
             style: textTheme.bodyMedium
-                ?.copyWith(color: disabled ?? colorScheme.onSurfaceVariant),
+                ?.copyWith(color: disabled ?? colorScheme.onSurfaceVariant,
+                    fontSize: dense ? 12 : null, height: dense ? 1.45 : null),
             child: description!,
           ),
       ],
@@ -192,6 +200,7 @@ class _TileValue extends StatelessWidget {
           color: enabled
               ? Theme.of(context).colorScheme.onSurfaceVariant
               : _disabledOn(context),
+              fontSize: SettingsPaneScope.compactControls(context) ? 13 : null,
           fontFeatures: const [FontFeature.tabularFigures()],
         ),
         child: child,
@@ -321,7 +330,63 @@ class SettingsSliderTile extends StatelessWidget {
   final ValueChanged<double> onChanged;
 
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) {
+    if (!SettingsPaneScope.compactControls(context)) return _phoneLayout(context);
+    final colors = Theme.of(context).colorScheme;
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final control = SizedBox(
+      height: 48,
+      child: SliderTheme(
+        data: SliderTheme.of(context).copyWith(
+          trackHeight: 4,
+          trackShape: const RoundedRectSliderTrackShape(),
+          thumbShape: const RoundSliderThumbShape(
+            enabledThumbRadius: 7, elevation: 0, pressedElevation: 1),
+          overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
+          activeTrackColor: colors.primary,
+          inactiveTrackColor: colors.outlineVariant.withValues(alpha: .65),
+          thumbColor: colors.primary,
+          tickMarkShape: SliderTickMarkShape.noTickMark,
+        ),
+        child: Slider(
+          value: value, min: min, max: max, divisions: divisions,
+          showValueIndicator: ShowValueIndicator.never,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          onChanged: onChanged,
+        ),
+      ),
+    );
+    final number = Text(valueLabel, textAlign: TextAlign.end,
+      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+        fontSize: 13, fontWeight: FontWeight.w600, color: colors.primary,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ));
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: LayoutBuilder(builder: (context, box) {
+        // Leave enough travel for accurate dragging when split-screen or
+        // larger accessibility text reduces the available space.
+        if (box.maxWidth < 210 + 186 * scale || scale > 1.45) {
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(flex: 2, child: _TileLabel(title: title)),
+              const SizedBox(width: 12),
+              Flexible(child: number),
+            ]),
+            control,
+          ]);
+        }
+        return Row(children: [
+          SizedBox(width: (122 * scale).clamp(114.0, 180.0), child: _TileLabel(title: title)),
+          Expanded(child: control),
+          SizedBox(width: (66 * scale).clamp(60.0, 96.0), child: number),
+        ]);
+      }),
+    );
+  }
+
+  Widget _phoneLayout(BuildContext context) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -444,6 +509,7 @@ class SettingsTile<T> extends StatelessWidget {
                 SizedBox(width: value == null ? 12 : 4),
                 IconTheme.merge(
                   data: IconThemeData(
+                    size: SettingsPaneScope.compactControls(context) ? 18 : null,
                     color: enabled
                         ? Theme.of(context).colorScheme.onSurfaceVariant
                         : _disabledOn(context),
@@ -453,11 +519,15 @@ class SettingsTile<T> extends StatelessWidget {
               ],
               if (_kind == _TileKind.toggle) ...[
                 const SizedBox(width: 12),
-                Switch(
-                  value: initialValue ?? false,
-                  padding: EdgeInsets.zero,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  onChanged: enabled ? onToggle : null,
+                Transform.scale(
+                  scale: SettingsPaneScope.compactControls(context) ? .80 : 1,
+                  alignment: AlignmentDirectional.centerEnd.resolve(Directionality.of(context)),
+                  child: Switch(
+                    value: initialValue ?? false,
+                    padding: EdgeInsets.zero,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    onChanged: enabled ? onToggle : null,
+                  ),
                 ),
               ],
               if (_kind == _TileKind.radio) ...[

@@ -12,12 +12,14 @@ class BangumiTimelineCard extends StatelessWidget {
     required this.onTap,
     this.isWatching = false,
     this.compact = false,
+    this.dense = false,
   });
 
   final BangumiItem bangumiItem;
   final bool showRating;
   final bool isWatching;
   final bool compact;
+  final bool dense;
   final VoidCallback onTap;
 
   static final _episodePattern =
@@ -36,7 +38,13 @@ class BangumiTimelineCard extends StatelessWidget {
       EdgeInsets.symmetric(horizontal: 10, vertical: 6);
 
   // Shared by the grid and card to keep their text-scaled heights in sync.
-  static double heightFor(TextScaler scaler, {bool compact = false}) {
+  static double heightFor(TextScaler scaler, {bool compact = false, bool dense = false}) {
+    if (dense) {
+      // Flutter rounds the height of each line independently.
+      final title = (scaler.scale(14) * 1.35).ceilToDouble() * 2;
+      final line = (scaler.scale(12) * _labelLineHeight).ceilToDouble();
+      return 20 + math.max(90.0, title + 4 + line + 6 + math.max(16.0, line));
+    }
     final titleHeight = scaler.scale(_titleFontSize) * _titleLineHeight * 2;
     final labelHeight = scaler.scale(_labelFontSize) * _labelLineHeight;
     final footerHeight =
@@ -74,22 +82,22 @@ class BangumiTimelineCard extends StatelessWidget {
         elevation: 0,
         margin: EdgeInsets.zero,
         color: Theme.of(context).colorScheme.surfaceContainerLow,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(_cornerRadius)),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(dense ? 15 : _cornerRadius),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
           child: SizedBox(
             height:
-                heightFor(MediaQuery.textScalerOf(context), compact: compact),
+                heightFor(MediaQuery.textScalerOf(context), compact: compact, dense: dense),
             child: Padding(
-              padding: const EdgeInsets.all(_contentPadding),
+              padding: EdgeInsets.all(dense ? 10 : _contentPadding),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _buildCover(context),
-                  SizedBox(width: compact ? 12 : 16),
+                  SizedBox(width: dense ? 11 : compact ? 12 : 16),
                   Expanded(child: _buildDetails(context)),
                 ],
               ),
@@ -117,13 +125,13 @@ class BangumiTimelineCard extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: theme.textTheme.titleMedium?.copyWith(
             color: colors.onSurface,
-            fontSize: _titleFontSize,
+            fontSize: dense ? 14 : _titleFontSize,
             fontWeight: FontWeight.w700,
-            height: _titleLineHeight,
+            height: dense ? 1.35 : _titleLineHeight,
           ),
         ),
         if (supportingText.isNotEmpty) ...[
-          const SizedBox(height: _metadataGap),
+          SizedBox(height: dense ? 4 : _metadataGap),
           Text(
             supportingText,
             maxLines: 1,
@@ -137,7 +145,7 @@ class BangumiTimelineCard extends StatelessWidget {
         ],
         if (showRating || isWatching) ...[
           const Spacer(),
-          const SizedBox(height: _footerGap),
+          SizedBox(height: dense ? 6 : _footerGap),
           Row(
             children: [
               if (showRating)
@@ -154,7 +162,7 @@ class BangumiTimelineCard extends StatelessWidget {
                 Tooltip(
                   message: '正在追',
                   child: Icon(Icons.bookmark_rounded,
-                      size: 20, color: colors.primary),
+                      size: dense ? 16 : 20, color: colors.primary),
                 ),
               ],
             ],
@@ -169,14 +177,13 @@ class BangumiTimelineCard extends StatelessWidget {
     final imageUrl = bangumiItem.images['large'] ?? '';
     return ExcludeSemantics(
       child: SizedBox(
-        width: compact ? 80 : 88,
+        width: dense ? 60 : compact ? 80 : 88,
         child: LayoutBuilder(
           builder: (context, constraints) => Hero(
             tag: bangumiItem.id,
             transitionOnUserGestures: true,
             child: ClipRRect(
-              borderRadius: const BorderRadius.all(
-                  Radius.circular(_cornerRadius - _contentPadding)),
+              borderRadius: BorderRadius.circular(dense ? 9 : _cornerRadius - _contentPadding),
               child: imageUrl.isEmpty
                   ? ColoredBox(
                       color: colors.surfaceContainerHighest,
@@ -215,22 +222,22 @@ class BangumiTimelineCard extends StatelessWidget {
       label: '评分 $score',
       excludeSemantics: true,
       child: Container(
-        padding: _ratingPadding,
+        padding: dense ? EdgeInsets.zero : _ratingPadding,
         decoration: ShapeDecoration(
-          color: colors.secondaryContainer,
+          color: dense ? Colors.transparent : colors.secondaryContainer,
           shape: const StadiumBorder(),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(Icons.star_rounded,
-                size: _ratingIconSize, color: colors.onSecondaryContainer),
+                size: dense ? 14 : _ratingIconSize, color: dense ? colors.primary : colors.onSecondaryContainer),
             const SizedBox(width: 4),
             Flexible(
               child: Text(score,
                   maxLines: 1,
                   style: labelStyle?.copyWith(
-                    color: colors.onSecondaryContainer,
+                    color: dense ? colors.onSurfaceVariant : colors.onSecondaryContainer,
                     fontWeight: FontWeight.w700,
                   )),
             ),

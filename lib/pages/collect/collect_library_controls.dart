@@ -5,11 +5,13 @@ class _CollectCategories extends StatelessWidget {
     required this.controller,
     required this.selected,
     required this.count,
+    this.dense = false,
   });
 
   final TabController controller;
   final ValueListenable<CollectType?> selected;
   final int Function(CollectType?) count;
+  final bool dense;
 
   @override
   Widget build(BuildContext context) {
@@ -26,13 +28,13 @@ class _CollectCategories extends StatelessWidget {
       tabAlignment: TabAlignment.start,
       dividerHeight: 0,
       indicatorSize: TabBarIndicatorSize.tab,
-      indicatorPadding: const EdgeInsets.symmetric(horizontal: 2),
+      indicatorPadding: EdgeInsets.symmetric(horizontal: 2, vertical: dense ? 7 : 0),
       indicator: BoxDecoration(
-        color: colors.primary,
-        borderRadius: BorderRadius.circular(24),
+        color: dense ? colors.primary.withValues(alpha: .14) : colors.primary,
+        borderRadius: BorderRadius.circular(dense ? 10 : 24),
       ),
       indicatorAnimation: TabIndicatorAnimation.elastic,
-      labelColor: colors.onPrimary,
+      labelColor: dense ? colors.primary : colors.onPrimary,
       unselectedLabelColor: colors.onSurfaceVariant,
       labelStyle: labelStyle,
       unselectedLabelStyle: labelStyle,
@@ -47,9 +49,9 @@ class _CollectCategories extends StatelessWidget {
               label: '${type?.label ?? '全部'}，${count(type)} 部',
               excludeSemantics: true,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 64),
+                constraints: BoxConstraints(minWidth: dense ? 48 : 64),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  padding: EdgeInsets.symmetric(horizontal: dense ? 12 : 16),
                   child: ValueListenableBuilder(
                     valueListenable: selected,
                     builder: (context, value, _) => Text(
@@ -70,13 +72,36 @@ class _CollectCategories extends StatelessWidget {
 }
 
 class _CollectLayoutSwitch extends StatelessWidget {
-  const _CollectLayoutSwitch({required this.value, required this.onChanged});
+  const _CollectLayoutSwitch({required this.value, required this.onChanged, this.dense = false});
+  final bool dense;
 
   final CollectLayout value;
   final ValueChanged<CollectLayout> onChanged;
 
   @override
   Widget build(BuildContext context) {
+    if (dense) {
+      final colors = Theme.of(context).colorScheme;
+      return Row(mainAxisSize: MainAxisSize.min, children: [
+        for (final item in [CollectLayout.cards, CollectLayout.list])
+          Semantics(
+            selected: item == value,
+            child: IconButton(
+              tooltip: '${item.label}布局',
+              onPressed: () => onChanged(item),
+              icon: Container(
+                width: 32, height: 32,
+                decoration: BoxDecoration(
+                  color: item == value ? colors.primary.withValues(alpha: .14) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(item == CollectLayout.list ? Icons.view_list_rounded : Icons.grid_view_rounded,
+                  size: 18, color: item == value ? colors.primary : colors.onSurfaceVariant),
+              ),
+            ),
+          ),
+      ]);
+    }
     return ConnectedButtonGroup<CollectLayout>(
       expanded: false,
       segments: [
@@ -128,12 +153,12 @@ class _CollectSortMenu extends StatelessWidget {
                         Theme.of(context).colorScheme.onSurfaceVariant,
                     minimumSize: const Size(48, 48),
                   ),
-                  icon: const Icon(Icons.sort_rounded, size: 20),
+                  icon: Icon(Icons.sort_rounded, size: useTabletLayout(context) ? 17 : 20),
                   label: Text(value.label),
                 )
               : IconButton(
                   onPressed: toggle,
-                  icon: const Icon(Icons.sort_rounded),
+                  icon: Icon(Icons.sort_rounded, size: useTabletLayout(context) ? 18 : null),
                 ),
         );
       },
