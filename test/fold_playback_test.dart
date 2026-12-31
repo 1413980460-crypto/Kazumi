@@ -1,3 +1,4 @@
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kazumi/modules/roads/road_module.dart';
@@ -56,18 +57,31 @@ void main() {
     expect(health.score('a',elapsed),health.score('b',elapsed));
   });
 
+  test('only a horizontal half-open hinge separates the tabletop', () {
+    const size=Size(860,608);
+    const line=Rect.fromLTRB(0,301,860,307);
+    ui.DisplayFeature hint(Rect r, {bool flat=false}) => ui.DisplayFeature(bounds:r,
+      type:ui.DisplayFeatureType.hinge,
+      state:flat?ui.DisplayFeatureState.postureFlat:ui.DisplayFeatureState.postureHalfOpened);
+    expect(horizontalFold(size,[hint(line)]),line);
+    expect(horizontalFold(size,[hint(line,flat:true)]),isNull);
+    expect(horizontalFold(size,[hint(const Rect.fromLTRB(428,0,432,608))]),isNull);
+    expect(horizontalFold(size,[hint(const Rect.fromLTRB(0,30,860,32))]),isNull);
+  });
+
   testWidgets('open fold places tabs beside video and preserves the surface on rotation', (tester) async {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     tester.view.devicePixelRatio=1;
     final surface=GlobalKey();
     const tabs=ValueKey('episodes');
-    Widget app({bool fullscreen=false,bool pip=false}) => MaterialApp(
+    Widget app({bool fullscreen=false,bool pip=false,bool? tabletop}) => MaterialApp(
       theme:ThemeData(platform: TargetPlatform.android),
       home:VideoPageLayout(fullscreen:fullscreen,isPip:pip,
           playerBuilder:(_, layout)=>SizedBox.expand(key:surface),
           tabs:const SizedBox.expand(key:tabs),
           details:const Text('details'),
+          tabletop:tabletop,tabletopControls:const Text('controls'),
           sidePanel:const Text('overlaid')));
     tester.view.physicalSize=const Size(860,608);
     await tester.pumpWidget(app());
@@ -75,6 +89,13 @@ void main() {
     expect(find.text('details'),findsOneWidget);
     expect(find.text('overlaid'),findsNothing);
     expect(tester.getRect(find.byKey(surface)).right,tester.getRect(find.byKey(tabs)).left);
+    await tester.pumpWidget(app(tabletop:true));
+    expect(find.text('controls'),findsOneWidget);
+    expect(tester.getRect(find.byKey(surface)).right,860);
+    expect(tester.getRect(find.byKey(surface)).bottom,lessThan(304));
+    expect(tester.getRect(find.byKey(tabs)).top,greaterThan(304));
+    expect(surface.currentContext,same(original));
+    await tester.pumpWidget(app());
     for(final size in [const Size(608,860),const Size(390,840)]) {
       tester.view.physicalSize=size;
       await tester.pumpAndSettle();

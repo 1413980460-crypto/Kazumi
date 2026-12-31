@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'package:kazumi/pages/history/history_controller.dart';
+import 'package:kazumi/pages/popular/resume_shelf.dart';
 import 'package:kazumi/services/storage/storage.dart';
 import 'package:kazumi/pages/popular/featured_shows.dart';
 import 'package:kazumi/pages/popular/feed_anchor.dart';
@@ -33,11 +36,22 @@ class _PopularPageState extends State<PopularPage> {
   late final ScrollController scrollController;
   final _showTop = ValueNotifier(false);
   final _anchor = FeedAnchor();
+  late final HistoryController _history;
+  StreamSubscription<void>? _privacy;
+  late bool _hideHistory;
   PopularController get popularController => widget.controller;
 
   @override
   void initState() {
     super.initState();
+    _history=inject<HistoryController>();
+    _hideHistory=GStorage.getSetting(SettingsKeys.privateMode);
+    if(!_hideHistory) _history.init();
+    _privacy=GStorage.watchSettings([SettingsKeys.privateMode]).listen((_){
+      if (!mounted) return;
+      setState(()=>_hideHistory=GStorage.getSetting(SettingsKeys.privateMode));
+      if(!_hideHistory) _history.init();
+    });
     scrollController = ScrollController(
       initialScrollOffset: popularController.scrollOffset,
     );
@@ -49,6 +63,7 @@ class _PopularPageState extends State<PopularPage> {
 
   @override
   void dispose() {
+    _privacy?.cancel();
     scrollController.removeListener(scrollListener);
     scrollController.dispose();
     _showTop.dispose();
@@ -131,6 +146,7 @@ class _PopularPageState extends State<PopularPage> {
               sliver: Observer(builder: (_) {
                 final c = popularController;
                 final tag = c.currentTag;
+                final recent = recentShows(_history.histories,hidden:_hideHistory || tag.isNotEmpty);
                 final featured = c.trendList.take(3).toList(growable: false);
                 final shows = (tag.isEmpty ? c.trendList : c.bangumiList)
                     .toList(growable: false);
@@ -143,6 +159,7 @@ class _PopularPageState extends State<PopularPage> {
                         onOpen: (item) => context.pushNamed('/info/', arguments: item),
                       ),
                     ),
+                  if (recent.isNotEmpty) SliverToBoxAdapter(child:ResumeShelf(entries:recent)),
                   SliverToBoxAdapter(child: _categories(tag, wide)),
                   if (c.isLoadingMore)
                     const SliverToBoxAdapter(child: LinearProgressIndicator(minHeight: 2)),
@@ -161,7 +178,7 @@ class _PopularPageState extends State<PopularPage> {
                       ),
                     ))
                   else
-                    contentGrid(shows, showRating, showFeatured, wide),
+                    contentGrid(shows, showRating, showFeatured, wide, recent.isNotEmpty),
                 ]);
               }),
             ),
@@ -236,7 +253,7 @@ class _PopularPageState extends State<PopularPage> {
     ]));
   }
 
-  Widget contentGrid(List<BangumiItem> items, bool showRating, bool featured, bool wide) {
+  Widget contentGrid(List<BangumiItem> items, bool showRating, bool featured, bool wide, bool resume) {
     return SliverLayoutBuilder(builder: (context, constraints) {
       final width = constraints.crossAxisExtent;
       final count = width < 276 ? 2 : width < 455 ? 3 : width < 630 ? 4 :
@@ -247,7 +264,7 @@ class _PopularPageState extends State<PopularPage> {
           MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3).scale(36);
       if (scrollController.hasClients && scrollController.position.hasPixels) {
         final header = (featured ? FeaturedShows.heightFor(context, width) : 0.0)
-            + (wide ? 62.0 : 56.0);
+            + (resume ? ResumeShelf.heightFor(context) : 0) + (wide ? 62.0 : 56.0);
         _anchor.layout((columns: count, rowHeight: itemHeight + gap, header: header),
             scrollController.offset, items.length);
       }

@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'package:kazumi/services/storage/storage.dart';
+import 'package:kazumi/bean/widget/tablet_layout.dart';
+import 'package:kazumi/bean/dialog/adaptive_bottom_sheet.dart';
 import 'package:kazumi/modules/roads/road_module.dart';
 import 'package:kazumi/pages/history/history_controller.dart';
 import 'package:kazumi/modules/history/history_module.dart';
@@ -41,6 +44,35 @@ part 'source_alias_dialog.dart';
 part 'source_captcha_flow.dart';
 part 'source_sheet_view.dart';
 
+Future<T?> showPlaybackSources<T>(BuildContext context, WidgetBuilder builder,
+    {double height = .88}) {
+  if (!useTabletLayout(context) || MediaQuery.sizeOf(context).width < 760) {
+    return showAdaptiveBottomSheet<T>(context:context,builder:builder,maxHeightFactor:height);
+  }
+  return showGeneralDialog<T>(
+    context:context,
+    useRootNavigator:false,
+    barrierDismissible:true,
+    barrierLabel:MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    barrierColor: Colors.black38,
+    transitionDuration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : const Duration(milliseconds:180),
+    transitionBuilder: (context, animation, secondary, child) => SlideTransition(
+      position: Tween(begin:const Offset(1,0), end:Offset.zero)
+          .chain(CurveTween(curve:Curves.easeOutCubic)).animate(animation), child:child),
+    pageBuilder: (context,_,_) => SafeArea(child: Align(
+      alignment:Alignment.centerRight,
+      child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 460),
+        child: Material(
+          color:Theme.of(context).colorScheme.surface,
+          clipBehavior:Clip.antiAlias,
+          borderRadius:const BorderRadius.horizontal(left:Radius.circular(22)),
+          child:Builder(builder:builder),
+        ),
+      ),
+    )),
+  );
+}
+
 class SourceSheet extends StatefulWidget {
   const SourceSheet({super.key, required this.infoController, this.switchLabel});
 
@@ -60,7 +92,7 @@ class _SourceSheetState extends State<SourceSheet> with KazumiDialogOwner {
   late final String _keyword;
   late final String? _episodeLabel;
   String? _lastEpisode(int id) {
-    if (!Platform.isAndroid) return null;
+    if (!Platform.isAndroid || GStorage.getSetting(SettingsKeys.privateMode)) return null;
     final matches = inject<HistoryController>().histories.where((item) =>
         item.entryKind == HistoryEntryKind.online &&
         item.bangumiItem.id == id && item.lastWatchEpisode > 0);

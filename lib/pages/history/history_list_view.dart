@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:kazumi/bean/widget/tablet_layout.dart';
 import 'package:flutter/services.dart';
 import 'package:kazumi/bean/widget/empty_state_widget.dart';
 import 'package:kazumi/bean/widget/split_list_row.dart';
@@ -63,11 +64,14 @@ class _HistoryListViewState extends State<HistoryListView> {
     final groups =
         groupHistoryEntries(widget.entries, query: _query, source: _source);
     // Separate sliver delegates eagerly lay out the first card of every date.
+    final paired = useTabletLayout(context) &&
+        MediaQuery.sizeOf(context).width - MediaQuery.paddingOf(context).horizontal >= 800 &&
+        MediaQuery.textScalerOf(context).scale(14) <= 17;
     final rows = <_HistoryListRow>[
       for (final group in groups) ...[
         _HistoryListRow(group),
-        for (var index = 0; index < group.entries.length; index++)
-          _HistoryListRow(group, entryIndex: index),
+        for (var index = 0; index < group.entries.length; index += paired?2:1)
+          _HistoryListRow(group, entryIndex: index, paired:paired),
       ],
     ];
     final rowIndices = <Key, int>{
@@ -220,6 +224,20 @@ class _HistoryListViewState extends State<HistoryListView> {
         ),
       );
     }
+    if (row.paired) {
+      return Padding(
+        key:row.key,
+        padding:const EdgeInsets.only(bottom:10),
+        child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          for (int i=entryIndex; i<entryIndex+2; i++) ...[
+            if(i!=entryIndex) const SizedBox(width:12),
+            Expanded(child:i>=group.entries.length ? const SizedBox.shrink() :
+              KeyedSubtree(key:ValueKey(group.entries[i].key),
+                child:widget.itemBuilder(group.entries[i],BorderRadius.circular(16)))),
+          ],
+        ]),
+      );
+    }
     final shape = splitListRowRadius(
       first: entryIndex == 0,
       last: entryIndex == group.entries.length - 1,
@@ -302,7 +320,8 @@ class _HistoryListViewState extends State<HistoryListView> {
 }
 
 class _HistoryListRow {
-  const _HistoryListRow(this.group, {this.entryIndex});
+  const _HistoryListRow(this.group, {this.entryIndex,this.paired=false});
+  final bool paired;
 
   final HistoryDateGroup group;
   final int? entryIndex;

@@ -144,6 +144,89 @@ String _categoryPath(String location) {
   return location;
 }
 
+const _searchTerms = <String,String>{
+  '播放':'播放来源测速 首帧 线路 Wi-Fi 移动数据 视频 解码 渲染 倍速 跳过片头 片尾 自动连播 隐私 无痕 画中画',
+  '弹幕':'字号 描边 透明度 不透明度 字重 字体 速度 弹幕屏蔽 同步',
+  '操作':'快捷键 手势 键盘 按键',
+  '规则':'播放源 插件 仓库 站点',
+  '下载':'缓存目录 离线 并发',
+  '外观':'深色模式 主题色 配色 OLED 纯黑 夜间',
+  '界面':'评分 启动页 首页 导航栏 动画',
+  '同步':'WebDAV 备份 恢复 Bangumi 历史',
+  '网络':'代理 镜像 直连 DNS 加速',
+  '更新':'自动更新 版本',
+  '存储与日志':'清理 缓存 空间 错误日志 崩溃',
+  '关于':'版本号 许可证 开源',
+};
+
+class SettingsSearchButton extends StatelessWidget {
+  const SettingsSearchButton({super.key, required this.onSelect});
+  final ValueChanged<String> onSelect;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: '搜索设置',
+    icon:const Icon(Icons.search_rounded, size:21),
+    onPressed:() async {
+      final path = await showDialog<String>(context:context,builder:(_)=>const _FindSetting());
+      if (context.mounted && path!=null) onSelect(path);
+    },
+  );
+}
+
+class _FindSetting extends StatefulWidget {
+  const _FindSetting();
+  @override
+  State<_FindSetting> createState()=>_FindSettingState();
+}
+
+class _FindSettingState extends State<_FindSetting> {
+  String _query='';
+  String _clean(String s)=>s.toLowerCase().replaceAll('-', '');
+  @override
+  Widget build(BuildContext context) {
+    final terms=_clean(_query.trim()).split(RegExp(r'\s+'));
+    final categories=_settingsGroups.expand((group)=>group.categories).where((c) {
+      final text=_clean('${c.label} ${c.description} ${_searchTerms[c.label] ?? ''}');
+      return terms.every(text.contains);
+    }).toList();
+    void open(_SettingsCategory item)=>Navigator.of(context).pop(item.path);
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal:18,vertical:22),
+      child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:480,maxHeight:500),
+        child:Column(mainAxisSize:MainAxisSize.min, children:[
+          TextField(
+            autofocus:true,
+            decoration:InputDecoration(
+              hintText:'搜索设置，例如「测速」',
+              prefixIcon:const Icon(Icons.search_rounded),
+              suffixIcon:IconButton(tooltip:'关闭', icon:const Icon(Icons.close_rounded),
+                onPressed:()=>Navigator.of(context).pop()),
+              border:InputBorder.none,
+            ),
+            onChanged:(value)=>setState(()=>_query=value),
+            onSubmitted:(_){if(categories.length==1) open(categories.single);},
+          ),
+          const Divider(height:1),
+          Flexible(child:categories.isEmpty ?
+            const SingleChildScrollView(child:Padding(padding:EdgeInsets.all(22),child:Text('没有匹配的设置分类'))) :
+            ListView.builder(shrinkWrap:true, itemCount:categories.length,
+              itemBuilder:(context,index) {
+                final c=categories[index];
+                final words=(_searchTerms[c.label]??'').split(' ').where((s)=>
+                  _query.trim().isNotEmpty && terms.any(_clean(s).contains)).toList();
+                return ListTile(
+                  leading:Icon(c.icon,size:20),
+                  title:Text(c.label),
+                  subtitle:Text(words.isEmpty ? c.description : words.join(' · ')),
+                  trailing:const Icon(Icons.chevron_right_rounded),
+                  onTap:()=>open(c),
+                );
+              })),
+        ])));
+  }
+}
+
 class _SettingsCategorySelected extends Notification {
   const _SettingsCategorySelected(this.path);
 
@@ -243,6 +326,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   toolbarHeight: tablet ? 52 : null,
                   titleSpacing: tablet ? 0 : null,
                   title: tablet ? const TabletTitle('设置') : const Text('设置'),
+                  actions:[SettingsSearchButton(onSelect:_replaceCategory)],
                   leading: BackButton(
                     onPressed: _exitSettings,
                     style: tablet ? IconButton.styleFrom(iconSize: 20) : null,
@@ -308,6 +392,9 @@ class SettingsIndexPage extends StatelessWidget {
     }
     return SettingsListPage(
       title: '设置',
+      actions:[SettingsSearchButton(
+        onSelect:(path)=>_SettingsCategorySelected(path).dispatch(context),
+      )],
       sections: [
         for (final group in _settingsGroups)
           SettingsSection(

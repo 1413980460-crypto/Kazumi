@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:kazumi/pages/video/fold_controls.dart';
 import 'package:flutter_modular/flutter_modular.dart' show inject;
 import 'package:kazumi/pages/collect/collect_controller.dart';
 import 'package:kazumi/pages/info/info_controller.dart';
@@ -301,6 +302,7 @@ class _VideoPageState extends State<VideoPage>
     if (mounted) KazumiDialog.showToast(message: '无法打开浏览器');
   }
 
+  bool? _tabletop;
   bool _choosingSource = false;
   int _requestedOffset = 0;
 
@@ -325,10 +327,8 @@ class _VideoPageState extends State<VideoPage>
       if (resume) await playerController.pause();
       if (!mounted || _isExiting) return;
       final info = InfoController(inject<CollectController>())..bangumiItem = c.bangumiItem;
-      final args = await showAdaptiveBottomSheet<OnlineVideoPlaybackArgs>(
-        context: context,
-        maxHeightFactor: .92,
-        builder: (_) => SourceSheet(infoController: info, switchLabel: label),
+      final args = await showPlaybackSources<OnlineVideoPlaybackArgs>(
+        context, (_) => SourceSheet(infoController: info, switchLabel: label), height:.92,
       );
       if (args == null || !mounted || _isExiting || c.selectedEpisode != selected ||
           c.isPip || playerController.syncplay.hasSession) return;
@@ -451,6 +451,11 @@ class _VideoPageState extends State<VideoPage>
               ),
               tabs: _buildTabBody(),
               details: _splitDetails(),
+              tabletop: _tabletop,
+              tabletopControls: FoldControls(
+                player:playerController, title:videoPageController.title,
+                onExit:()=>setState(()=>_tabletop=false),
+              ),
               sidePanel: VideoSidePanel(
                 key: _sidePanelKey,
                 fullscreen: videoPageController.isFullscreen,
@@ -489,6 +494,9 @@ class _VideoPageState extends State<VideoPage>
             FilledButton.tonalIcon(
               onPressed: c.loading ? null : _switchSource,
               icon: const Icon(Icons.swap_horiz_rounded, size: 19), label: const Text('换源看本集')),
+          OutlinedButton.icon(
+            onPressed: ()=>setState(()=>_tabletop=true),
+            icon:const Icon(Icons.laptop_rounded,size:19),label:const Text('悬停')),
           OutlinedButton.icon(
             onPressed: c.fullscreen.toggle,
             icon: const Icon(Icons.fullscreen_rounded, size: 20),

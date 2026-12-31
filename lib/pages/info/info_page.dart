@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:kazumi/bean/widget/tablet_layout.dart';
+import 'package:kazumi/pages/info/fold_info_layout.dart';
 import 'dart:io';
 import 'dart:ui';
 
@@ -10,7 +12,6 @@ import 'package:window_manager/window_manager.dart';
 import 'package:kazumi/bean/appbar/drag_to_move_bar.dart' as dtb;
 import 'package:kazumi/bean/card/bangumi_info_card.dart';
 import 'package:kazumi/bean/card/network_img_layer.dart';
-import 'package:kazumi/bean/dialog/adaptive_bottom_sheet.dart';
 import 'package:kazumi/bean/dialog/dialog_helper.dart';
 import 'package:kazumi/bean/widget/collect_button.dart';
 import 'package:kazumi/bean/widget/embedded_native_control_area.dart';
@@ -328,11 +329,7 @@ class _InfoPageState extends State<InfoPage>
       );
       return;
     }
-    showAdaptiveBottomSheet<void>(
-      context: context,
-      maxHeightFactor: 0.88,
-      builder: (_) => SourceSheet(infoController: infoController),
-    );
+    showPlaybackSources<void>(context, (_) => SourceSheet(infoController: infoController));
   }
 
   Future<void> _waitForMinimumBangumiInfoLoadingDuration(
@@ -346,6 +343,51 @@ class _InfoPageState extends State<InfoPage>
 
   @override
   Widget build(BuildContext context) {
+    final tabs = Observer(builder: (context) {
+          final showBangumiInfoSkeleton = _isShowingBangumiInfoSkeleton;
+          return InfoTabView(
+            tabController: infoTabController,
+            bangumiItem: infoController.bangumiItem,
+            interest: infoController.interest,
+            commentsQueryTimeout: commentsQueryTimeout,
+            commentsHasLoaded: commentsHasLoaded,
+            charactersQueryTimeout: charactersQueryTimeout,
+            charactersIsEmpty: charactersIsEmpty,
+            staffQueryTimeout: staffQueryTimeout,
+            staffIsEmpty: staffIsEmpty,
+            loadMoreComments: loadMoreComments,
+            loadCharacters: loadCharacters,
+            loadStaff: loadStaff,
+            commentsList: infoController.commentsList.toList(growable: false),
+            commentsIsLoading: commentsIsLoading,
+            onWriteReview: _openReviewEditor,
+            characterList: infoController.characterList,
+            staffList: infoController.staffList,
+            relationList: infoController.relationList,
+            relationsIsLoading: infoController.relationsIsLoading,
+            relationsQueryTimeout: infoController.relationsQueryTimeout,
+            relationsHasLoaded: infoController.relationsHasLoaded,
+            loadRelations: loadRelations,
+            isLoading: showBangumiInfoSkeleton,
+          );
+        });
+    if (useTabletLayout(context) && MediaQuery.sizeOf(context).width >= 600) {
+      return Observer(builder: (context) {
+        final item = infoController.bangumiItem;
+        return FoldInfoLayout(
+          item: item,
+          controller: infoTabController,
+          tabs: _infoTabs,
+          actions: InfoActionsMenu(bangumiItem: item),
+          onBack: () => context.maybePop(),
+          collect: CollectButton.extend(bangumiItem:item),
+          onPlay: _startWatching,
+          body: tabs,
+          showRating: showRating && !_isShowingBangumiInfoSkeleton,
+          personalRating: infoController.interest?.personalRating,
+        );
+      });
+    }
     final showWindowButton = DesktopWindowConfig.showWindowButton;
     final topOffset = Platform.isMacOS && showWindowButton ? 22.0 : 0.0;
     return Scaffold(
@@ -456,34 +498,7 @@ class _InfoPageState extends State<InfoPage>
             ),
           ];
         },
-        body: Observer(builder: (context) {
-          final showBangumiInfoSkeleton = _isShowingBangumiInfoSkeleton;
-          return InfoTabView(
-            tabController: infoTabController,
-            bangumiItem: infoController.bangumiItem,
-            interest: infoController.interest,
-            commentsQueryTimeout: commentsQueryTimeout,
-            commentsHasLoaded: commentsHasLoaded,
-            charactersQueryTimeout: charactersQueryTimeout,
-            charactersIsEmpty: charactersIsEmpty,
-            staffQueryTimeout: staffQueryTimeout,
-            staffIsEmpty: staffIsEmpty,
-            loadMoreComments: loadMoreComments,
-            loadCharacters: loadCharacters,
-            loadStaff: loadStaff,
-            commentsList: infoController.commentsList.toList(growable: false),
-            commentsIsLoading: commentsIsLoading,
-            onWriteReview: _openReviewEditor,
-            characterList: infoController.characterList,
-            staffList: infoController.staffList,
-            relationList: infoController.relationList,
-            relationsIsLoading: infoController.relationsIsLoading,
-            relationsQueryTimeout: infoController.relationsQueryTimeout,
-            relationsHasLoaded: infoController.relationsHasLoaded,
-            loadRelations: loadRelations,
-            isLoading: showBangumiInfoSkeleton,
-          );
-        }),
+        body: tabs,
       ),
       floatingActionButton: FloatingActionButton.extended(
         tooltip: '开始观看',

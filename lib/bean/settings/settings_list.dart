@@ -13,6 +13,7 @@ class SettingsListPage extends StatelessWidget {
     required this.title,
     required this.sections,
     this.subtitle,
+    this.actions=const [],
     this.onReset,
     this.floatingActionButton,
   });
@@ -20,6 +21,7 @@ class SettingsListPage extends StatelessWidget {
   final String title;
   final String? subtitle;
   final List<Widget> sections;
+  final List<Widget> actions;
   final VoidCallback? onReset;
   final Widget? floatingActionButton;
 
@@ -27,6 +29,7 @@ class SettingsListPage extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
         body: CustomScrollView(slivers: [
           SettingsLargeAppBar(title: title, subtitle: subtitle, actions: [
+            ...actions,
             if (onReset != null)
               IconButton(
                 icon: Icon(Icons.settings_backup_restore_rounded,
