@@ -41,6 +41,7 @@ import 'package:kazumi/pages/video/video_page_layout.dart';
 import 'package:kazumi/pages/video/video_side_panel.dart';
 import 'package:kazumi/pages/video/video_system_bars.dart';
 import 'package:kazumi/services/player/pip_utils.dart';
+import 'package:kazumi/services/player/resume_target.dart';
 import 'package:kazumi/services/player/timed_shutdown_service.dart';
 import 'package:kazumi/services/storage/storage.dart';
 import 'package:kazumi/utils/device.dart';
@@ -65,6 +66,8 @@ class VideoPage extends StatefulWidget {
   @override
   State<VideoPage> createState() => _VideoPageState();
 }
+
+enum _Recovery { disabled, onFailure, verified }
 
 class _VideoPageState extends State<VideoPage>
     with SingleTickerProviderStateMixin, WindowListener {
@@ -250,43 +253,20 @@ class _VideoPageState extends State<VideoPage>
       if (!mounted) {
         return;
       }
-      unawaited(_startOnline(args));
+      final c = videoPageController;
+      unawaited(changeEpisode(
+        c.selectedEpisode.episode,
+        currentRoad: c.selectedEpisode.road,
+        offset: c.historyOffset,
+        recovery: args.verifiedStart != null
+            ? _Recovery.verified
+            : args.resume != null ? _Recovery.onFailure : _Recovery.disabled,
+      ));
     });
   }
 
   late final _recoveryDialog = KazumiDialogController(context: () => context);
   int _playRequest = 0;
-
-  Future<void> _startOnline(OnlineVideoPlaybackArgs args) async {
-    final c = videoPageController;
-    final initial = c.selectedEpisode;
-    final label = c.roadList.elementAtOrNull(initial.road)
-        ?.identifier.elementAtOrNull(initial.episode - 1)?.trim();
-    final offset = c.historyOffset;
-    final request = _playRequest + 1;
-    await changeEpisode(initial.episode, currentRoad: initial.road, offset: offset);
-    bool active() => mounted && !_isExiting && request == _playRequest &&
-        _route.isCurrent && !c.isPip && !playerController.syncplay.hasSession &&
-        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-    if (!active() || args.resume == null || label == null || label.isEmpty) return;
-    if (args.verifiedStart != null) {
-      if (c.playingEpisode != null) _reportRecovery(label);
-      return;
-    }
-    if (c.errorMessage == null || c.playingEpisode != null) return;
-    await _recoveryDialog.run((task) async {
-      final backup = await recoverResume(task, show: c.bangumiItem,
-          original: args.plugin.name, label: label, offset: offset);
-      if (backup == null || !active() || c.errorMessage == null) return;
-      final point = backup.resume!;
-      _closeSidePanel();
-      c.applyPlaybackArgs(backup);
-      await changeEpisode(point.episode, currentRoad: point.road, offset: offset, recovered: true);
-      if (!mounted || _isExiting || _playRequest != request + 1) return;
-      _revealCurrentEpisode();
-      if (c.playingEpisode != null) _reportRecovery(label);
-    }, errorMessage: '未找到可用的备用源，请点「换源看本集」');
-  }
 
   void _reportRecovery(String label) {
     final c = videoPageController;
@@ -383,7 +363,10 @@ class _VideoPageState extends State<VideoPage>
     _choosingSource = true;
     final resume = playerController.playback.playing;
     final current = playerController.playback.playerPosition.inSeconds;
-    final offset = current > 0 ? current : _requestedOffset;
+    // A failed next episode can still leave the previous episode's end time
+    // in the player. Never carry that position to a different episode.
+    final offset = c.playingEpisode == selected && current > 0
+        ? current : _requestedOffset;
     var changed = false;
     try {
       if (resume) await playerController.pause();
@@ -405,7 +388,8 @@ class _VideoPageState extends State<VideoPage>
       changed = true;
       _closeSidePanel();
       c.applyPlaybackArgs(args);
-      await changeEpisode(target.episode, currentRoad: target.road, offset: offset);
+      await changeEpisode(target.episode, currentRoad: target.road, offset: offset,
+          recovery: _Recovery.disabled);
       if (!mounted || _isExiting) return;
       _revealCurrentEpisode();
       if (c.errorMessage == null) KazumiDialog.showToast(message: '已切换到 ${args.plugin.name} · $label');
@@ -425,13 +409,56 @@ class _VideoPageState extends State<VideoPage>
     });
   }
 
-  Future<void> changeEpisode(int episode,
-      {int currentRoad = 0, int offset = 0, bool recovered = false}) async {
-    if (!mounted || _isExiting) {
+  /// Selection, previous/next controls and autoplay all enter here. A single
+  /// request owns both the original attempt and at most one verified backup.
+  Future<void> changeEpisode(
+    int episode, {
+    int currentRoad = 0,
+    int offset = 0,
+    _Recovery recovery = _Recovery.onFailure,
+  }) async {
+    if (!mounted || _isExiting) return;
+    final request = ++_playRequest;
+    _recoveryDialog.cancel();
+    final c = videoPageController;
+    final label = Platform.isAndroid && !c.isOfflineMode &&
+            recovery != _Recovery.disabled && !c.isPip &&
+            !playerController.syncplay.hasSession
+        ? recoveryEpisodeLabel(c.roadList, currentRoad, episode)
+        : null;
+    bool active() => mounted && !_isExiting && request == _playRequest &&
+        _route.isCurrent && !_choosingSource && !c.isPip &&
+        !playerController.syncplay.hasSession &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+    await _openEpisode(episode, currentRoad, offset);
+    if (label == null || !active()) return;
+    if (recovery == _Recovery.verified) {
+      if (c.playingEpisode != null) _reportRecovery(label);
       return;
     }
-    if (!recovered && _recoveryDialog.isRunning) _recoveryDialog.cancel();
-    _playRequest++;
+    // The controller has already tried the original site and its alternate
+    // line. Cancellation or a successful line change must not start a search.
+    if (c.errorMessage == null || c.playingEpisode != null) return;
+    final original = c.currentPlugin;
+    await _recoveryDialog.run((task) async {
+      final backup = await recoverResume(task, show: c.bangumiItem,
+          original: original.name, label: label, offset: offset);
+      if (backup == null || !active() || c.errorMessage == null ||
+          c.playingEpisode != null || !identical(c.currentPlugin, original)) {
+        return;
+      }
+      final point = backup.resume!;
+      _closeSidePanel();
+      c.applyPlaybackArgs(backup);
+      await _openEpisode(point.episode, point.road, point.offset);
+      if (!active()) return;
+      _revealCurrentEpisode();
+      if (c.playingEpisode != null) _reportRecovery(label);
+    }, errorMessage: '未找到可用的备用源，请点「换源看本集」');
+  }
+
+  Future<void> _openEpisode(int episode, int currentRoad, int offset) async {
     setState(() {
       _requestedOffset = offset;
       webviewLogLines.clear();
@@ -591,7 +618,8 @@ class _VideoPageState extends State<VideoPage>
                       final choice = videoPageController.selectedEpisode;
                       return MediaErrorWidget(
                         onRetry: !videoPageController.isOfflineMode && Platform.isAndroid
-                            ? () => changeEpisode(choice.episode, currentRoad: choice.road, offset: _requestedOffset)
+                            ? () => changeEpisode(choice.episode, currentRoad: choice.road,
+                                offset: _requestedOffset, recovery: _Recovery.disabled)
                             : null,
                         actions: [
                           if (Platform.isAndroid && !videoPageController.isOfflineMode &&
@@ -680,6 +708,8 @@ class _VideoPageState extends State<VideoPage>
                             onPressed: () {
                               changeEpisode(
                                   videoPageController.selectedEpisode.episode,
+                                  offset: _requestedOffset,
+                                  recovery: _Recovery.disabled,
                                   currentRoad:
                                       videoPageController.selectedEpisode.road);
                             },

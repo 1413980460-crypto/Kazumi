@@ -7,6 +7,23 @@ import 'package:kazumi/utils/episode_url.dart';
 
 typedef ResumePoint = ({int road, int episode, int offset});
 
+/// Capture the requested episode before a line change can alter the selection.
+/// A playlist index alone cannot identify the same episode on another site.
+String? recoveryEpisodeLabel(List<Road> roads, int road, int episode) {
+  if (road < 0 || road >= roads.length || episode < 1) return null;
+  final row = roads[road];
+  if (episode > row.identifier.length || episode > row.data.length) return null;
+  final label = row.identifier[episode - 1].trim();
+  final key = episodeLabelKey(label);
+  if (key.isEmpty) return null;
+  for (var i = 0; i < row.identifier.length; i++) {
+    if (i != episode - 1 && episodeLabelKey(row.identifier[i]) == key) {
+      return null;
+    }
+  }
+  return label;
+}
+
 String historyLabel(History item) {
   final label = item.lastWatchEpisodeName.trim();
   if (label.isNotEmpty) return label;

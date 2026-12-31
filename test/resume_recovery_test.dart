@@ -49,6 +49,88 @@ void main() {
     _row(['EP08', '09'], ['/old','/line2']),
   ];
 
+  test('switching and autoplay use the requested label, never its list index', () {
+    expect(recoveryEpisodeLabel(rows, 0, 2), '第7集');
+    expect(recoveryEpisodeLabel(rows, 1, 2), '09');
+    expect(recoveryEpisodeLabel([_row([' SP08 '], ['/sp'])], 0, 1), 'SP08');
+  });
+
+  test('incomplete and ambiguous source lists do not start cross-site recovery', () {
+    expect(recoveryEpisodeLabel(rows, -1, 1), isNull);
+    expect(recoveryEpisodeLabel(rows, rows.length, 1), isNull);
+    expect(recoveryEpisodeLabel(rows, 0, 0), isNull);
+    expect(recoveryEpisodeLabel(rows, 0, 4), isNull);
+    for (final row in [
+      _row(['第8集', 'EP08'], ['/first', '/other']),
+      _row(['  '], ['/empty']),
+      _row([], ['/missing']),
+      _row(['第8集'], []),
+    ]) {
+      expect(recoveryEpisodeLabel([row], 0, 1), isNull);
+    }
+  });
+
+  test('episode 2 can move to another row and slot without the previous end time', () async {
+    final original = _row(['第1集', '第02集'], ['/1', '/2']);
+    final label = recoveryEpisodeLabel([original], 0, 2)!;
+    final backup = _plugin('backup');
+    final checked = <(String, int)>[];
+    final recovery = ResumeRecovery(
+      health: SourceHealth(),
+      search: (plugin, keyword, cancel) async => _matches,
+      probe: (plugin, src, requested, offset, verified) => _Task(() async {
+        checked.add((requested, offset));
+        verified(_video);
+        return ProbeState(ProbePhase.ready, road: 1,
+          finishedAt: DateTime.now(), elapsed: const Duration(milliseconds: 150),
+          page: '${_base}two',
+          playlist: ProbePlaylist([
+            _row(['SP02', '第1集'], ['/special', '/one']),
+            _row(['第3集', 'SP02', 'EP2'], ['/three', '/sp', '/two']),
+          ], plugin, 3, 1),
+        );
+      }),
+    );
+    final result = await recovery.find(
+      show: _show, original: 'original', label: label, offset: 0,
+      plugins: [_plugin('original'), backup], cancel: RuleCancelToken(),
+      mode: ProbeMode.batch, network: 'wifi',
+    );
+    expect(checked, [('第02集', 0)]);
+    expect(result?.resume, (road: 1, episode: 3, offset: 0));
+    expect(result?.verifiedStart?.take(backup, '${_base}two', 0, 'wifi')?.url, _video.url);
+  });
+
+  test('a cancelled episode ignores a late frame from a previously selected source', () async {
+    final token = RuleCancelToken();
+    final started = Completer<void>();
+    final frame = Completer<ProbeState>();
+    final backup = _plugin('late');
+    late void Function(VideoSource) report;
+    final task = _Task(() {
+      started.complete();
+      return frame.future;
+    });
+    final result = ResumeRecovery(
+      health: SourceHealth(),
+      search: (plugin, keyword, cancel) async => _matches,
+      probe: (plugin, src, label, offset, verified) {
+        report = verified;
+        return task;
+      },
+    ).find(
+      show: _show, original: 'original', label: '第2集', offset: 0,
+      plugins: [backup], cancel: token, mode: ProbeMode.standard, network: 'wifi',
+    );
+    await started.future;
+    token.cancel();
+    expect(await result, isNull);
+    expect(task.cancelled, isTrue);
+    report(_video);
+    frame.complete(_ready(backup, label: 'EP02'));
+    await Future<void>.delayed(Duration.zero);
+  });
+
   test('reordered roads restore the episode page and original position', () {
     expect(resumePoint(_item(), rows, baseUrl: _base, original: true),
         (road: 1, episode: 1, offset: 147));

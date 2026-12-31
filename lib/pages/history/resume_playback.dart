@@ -97,7 +97,7 @@ Future<OnlineVideoPlaybackArgs?> recoverResume(
       return null;
     }
     if (args == null || !plugins.contains(args.plugin)) {
-      KazumiDialog.showToast(message: '暂无备用源能在当前进度出画面，可手动换源');
+      KazumiDialog.showToast(message: '未找到能播放「$label」的备用源，可手动换源');
       return null;
     }
     return args;

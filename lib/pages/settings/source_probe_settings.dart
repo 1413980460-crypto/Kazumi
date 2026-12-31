@@ -135,7 +135,7 @@ class _ProbeSettingsDialogState extends State<_ProbeSettingsDialog> {
             ),
             const SizedBox(height: 16),
             Text(
-              '路数表示同时测速的来源数。8 路更耗流量和内存，手动模式仅在点击测速后加载视频。',
+              '自动模式下，续播、切集或连播失败时会查找并验证同一集，找到后自动换源。8 路并发更耗流量和内存。手动模式不会自动跨站找源。',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
