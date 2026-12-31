@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:kazumi/services/video_source/next_episode_hint.dart';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:kazumi/services/network/metered_network_service.dart';
@@ -334,6 +335,52 @@ void main() {
   final roads = [row('/1'), row('/2'), row('/3')];
   late _Resolver resolver;
   setUp(() => resolver = _Resolver());
+
+  test('prefetch is quiet during short videos, opening and credits boundary',() {
+    const total=Duration(minutes:24);
+    expect(NextEpisodeHint.nearEnd(const Duration(minutes:1),total),isFalse);
+    expect(NextEpisodeHint.nearEnd(const Duration(minutes:23),total),isTrue);
+    expect(NextEpisodeHint.nearEnd(const Duration(seconds:1435),total),isFalse);
+    expect(NextEpisodeHint.nearEnd(const Duration(seconds:100),const Duration(minutes:2)),isFalse);
+  });
+  test('next hint needs explicit permission and never runs twice', () async {
+    final owner=Object();
+    bool allowed=false;
+    final hint=NextEpisodeHint(create:()=>resolver, allowed:()=>allowed);
+    await hint.prepare(owner,base,legacy:false);
+    expect(resolver.urls,isEmpty);
+    allowed=true;
+    await hint.prepare(owner,'http://example.org/unsafe',legacy:false);
+    expect(resolver.urls,isEmpty);
+    await hint.prepare(owner,base,legacy:false);
+    await hint.prepare(owner,base,legacy:false);
+    expect(resolver.urls,[base]);
+    expect(resolver.disposed,isTrue);
+    expect(hint.take(owner,base,13)?.offset,13);
+    expect(hint.take(owner,base,3),isNull);
+  });
+  test('network or episode changes discard the hint', () async {
+    final owner=Object();
+    for(final event in ['network','policy','line','source','expired']) {
+      final local=_Resolver();
+      var allowed=true;
+      var now=DateTime(2026);
+      final hint=NextEpisodeHint(create:()=>local, allowed:()=>allowed,clock:()=>now);
+      await hint.prepare(owner,base,legacy:false);
+      if(event=='network') hint.clear();
+      if(event=='policy') allowed=false;
+      if(event=='expired') now=now.add(const Duration(seconds:94));
+      expect(hint.take(event=='source'?Object():owner,event=='line'?'${base}2':base,0),isNull);
+      expect(hint.take(owner,base,0),isNull);
+    }
+  });
+  test('prefetch failure does not bubble to the active player',()async{
+    resolver.error=TimeoutException('offline');
+    final hint=NextEpisodeHint(create:()=>resolver,allowed:()=>true);
+    await hint.prepare(resolver,base,legacy:false);
+    expect(hint.take(resolver,base,0),isNull);
+    expect(resolver.disposed,isTrue);
+  });
 
   test('resume probes exactly one matching episode and reuses only the playlist', () async {
     final owner = Object();

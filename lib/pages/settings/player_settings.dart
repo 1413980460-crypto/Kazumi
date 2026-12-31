@@ -39,6 +39,7 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
   late bool playerDisableAnimations;
   late bool forceAdBlocker;
   late bool autoPlayNext;
+  late bool prepareNextOnWifi;
   late bool backgroundPlayback;
   late bool brightnessVolumeGesture;
   late int playerButtonSkipTime;
@@ -70,6 +71,7 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
     showPlayerError = GStorage.getSetting<bool>(SettingsKeys.showPlayerError);
     playerDebugMode = GStorage.getSetting<bool>(SettingsKeys.playerDebugMode);
     autoPlayNext = GStorage.getSetting<bool>(SettingsKeys.autoPlayNext);
+    prepareNextOnWifi = GStorage.getSetting(SettingsKeys.prepareNextOnWifi);
     backgroundPlayback =
         GStorage.getSetting<bool>(SettingsKeys.backgroundPlayback);
     playerDisableAnimations =
@@ -283,6 +285,16 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
               title: const Text('自动连播'),
               initialValue: autoPlayNext,
             ),
+            if (Platform.isAndroid)
+              SettingsTile.switchTile(
+                title:const Text('Wi-Fi 下预解析下一集'),
+                description:const Text('开启自动连播后，片尾 75 秒内提前解析一次下一集。会额外访问播放页，移动数据和无痕模式下停用。'),
+                initialValue:prepareNextOnWifi,
+                onToggle:(value) async {
+                  setState(()=>prepareNextOnWifi=value ?? !prepareNextOnWifi);
+                  await GStorage.putSetting(SettingsKeys.prepareNextOnWifi,prepareNextOnWifi);
+                },
+              ),
             SettingsTile.switchTile(
               onToggle: (value) async {
                 backgroundPlayback = value ?? !backgroundPlayback;

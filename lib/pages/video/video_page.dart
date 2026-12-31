@@ -113,6 +113,18 @@ class _VideoPageState extends State<VideoPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (Platform.isAndroid) {
+      final size = MediaQuery.sizeOf(context);
+      final hinge = horizontalFold(size, MediaQuery.displayFeaturesOf(context));
+      final posture = (MediaQuery.orientationOf(context),
+          canUseTabletop(context), hinge != null);
+      // A manual exit only overrides the current posture. Unfolding and
+      // folding again should work without closing the current episode.
+      if (_posture != posture) {
+        _posture = posture;
+        _tabletop = null;
+      }
+    }
     if (_didInitializePlayback) {
       return;
     }
@@ -303,6 +315,10 @@ class _VideoPageState extends State<VideoPage>
   }
 
   bool? _tabletop;
+  (Orientation, bool, bool)? _posture;
+
+  void _enterTabletop() => setState(() => _tabletop = true);
+
   bool _choosingSource = false;
   int _requestedOffset = 0;
 
@@ -494,9 +510,11 @@ class _VideoPageState extends State<VideoPage>
             FilledButton.tonalIcon(
               onPressed: c.loading ? null : _switchSource,
               icon: const Icon(Icons.swap_horiz_rounded, size: 19), label: const Text('换源看本集')),
-          OutlinedButton.icon(
-            onPressed: ()=>setState(()=>_tabletop=true),
-            icon:const Icon(Icons.laptop_rounded,size:19),label:const Text('悬停')),
+          if (canUseTabletop(context))
+            OutlinedButton.icon(
+              onPressed: _enterTabletop,
+              icon: const Icon(Icons.laptop_rounded, size: 19),
+              label: const Text('悬停')),
           OutlinedButton.icon(
             onPressed: c.fullscreen.toggle,
             icon: const Icon(Icons.fullscreen_rounded, size: 20),
@@ -725,6 +743,8 @@ class _VideoPageState extends State<VideoPage>
           PlayerContentTabs(
             controller: tabController,
             onEpisodesSelected: _revealCurrentEpisode,
+            onTabletop: onClose == null && canUseTabletop(context)
+                ? _enterTabletop : null,
             onSwitchSource: Platform.isAndroid && !videoPageController.isOfflineMode &&
                 !playerController.syncplay.hasSession && !videoPageController.loading
                 ? _switchSource : null,

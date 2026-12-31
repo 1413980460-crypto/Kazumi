@@ -1,5 +1,9 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/widgets.dart' show WidgetsBinding, AppLifecycleState, AppLifecycleListener;
+import 'package:kazumi/services/network/metered_network_service.dart';
+import 'package:kazumi/services/video_source/direct_video.dart';
+import 'package:kazumi/services/video_source/next_episode_hint.dart';
 import 'package:kazumi/services/platform/webview_feature_service.dart';
 import 'package:kazumi/services/player/playback_startup.dart';
 import 'package:flutter_modular/flutter_modular.dart';
@@ -149,6 +153,49 @@ abstract class _VideoPageController with Store implements Disposable {
   final IDownloadManager downloadManager;
 
   WebViewVideoSourceService? _videoSourceService;
+  NextEpisodeHint? _next;
+  StreamSubscription<Duration>? _nextClock;
+  AppLifecycleListener? _lifecycle;
+
+  bool get _allowNext => Platform.isAndroid && !isOfflineMode && !isPip &&
+      WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed &&
+      MeteredNetworkService.transport.value==NetworkTransport.wifi &&
+      !MeteredNetworkService.isMetered &&
+      GStorage.getSetting(SettingsKeys.autoPlayNext) &&
+      GStorage.getSetting(SettingsKeys.prepareNextOnWifi) &&
+      !GStorage.getSetting(SettingsKeys.privateMode);
+
+  void _dropPreparation() {
+    _next?.clear();
+    unawaited(_nextClock?.cancel());
+    _nextClock=null;
+  }
+
+  void _watchNext(PlayerController player, EpisodeRef current, AsyncSession session) {
+    if (!_allowNext || player.syncplay.hasSession) return;
+    final row=roadList[current.roadIndex];
+    final index=current.listIndex;
+    if (index<1 || index>=row.data.length || row.data[index].trim().isEmpty) return;
+    final page=normalizeEpisodeUrl(currentPlugin.baseUrl,row.data[index]);
+    if (directVideoFormat(page)!=null) return;
+    if (_next==null) {
+      _next=NextEpisodeHint(create:()=>WebViewVideoSourceService(), allowed:()=>_allowNext);
+      MeteredNetworkService.transport.addListener(_dropPreparation);
+      MeteredNetworkService.listenable.addListener(_dropPreparation);
+      _lifecycle=AppLifecycleListener(onStateChange:(state){
+        if (state!=AppLifecycleState.resumed) _dropPreparation();
+      });
+    }
+    _nextClock=player.playback.positionStream.listen((position){
+      if (session.isStale || !player.playback.playerPlaying ||
+          !NextEpisodeHint.nearEnd(position,player.playback.playerDuration)) return;
+      unawaited(_nextClock?.cancel());
+      _nextClock=null;
+      if (_allowNext && !player.syncplay.hasSession) {
+        unawaited(_next!.prepare(currentPlugin,page,legacy:currentPlugin.useLegacyParser));
+      }
+    });
+  }
 
   final StreamController<String> _logStreamController =
       StreamController<String>.broadcast();
@@ -425,6 +472,8 @@ abstract class _VideoPageController with Store implements Disposable {
     int offset = 0,
     required PlayerController playerController,
   }) async {
+    unawaited(_nextClock?.cancel());
+    _nextClock=null;
     final session = _playbackSessions.begin();
     final selection = VideoEpisodeSelection(
       episode: episode,
@@ -633,6 +682,7 @@ abstract class _VideoPageController with Store implements Disposable {
         episode: resolvedEpisode.listIndex,
         road: resolvedEpisode.roadIndex,
       );
+      _watchNext(playerController, resolvedEpisode, session);
       if (switched) {
         KazumiDialog.showToast(
           message: '已切换到线路${resolvedEpisode.roadIndex + 1}，继续播放本集',
@@ -659,7 +709,7 @@ abstract class _VideoPageController with Store implements Disposable {
       }
       _failLoading(switched
           ? '切换线路后仍无法解析视频，请重试或换源'
-          : '视频解析失败：${e.toString()}');
+          : '播放页未解析出可用视频，请重试或换源');
     }
   }
 
@@ -676,9 +726,28 @@ abstract class _VideoPageController with Store implements Disposable {
       'VideoResolve: start plugin=${currentPlugin.name} '
       'road=${road + 1} retry=$switched host=${Uri.tryParse(url)?.host}',
     );
+    final hint=_next?.take(currentPlugin,url,offset);
+    if (hint != null) {
+      try {
+        return await _openResolved(hint,resolvedEpisode,session,playerController,switched);
+      } on PlaybackOpenException {
+        if (session.isStale) throw const VideoSourceCancelledException();
+        // A signed link may have expired. Retry the real page once before
+        // the normal same-episode alternate road policy applies.
+        _beginEpisodeSwitch(VideoEpisodeSelection(episode:resolvedEpisode.listIndex,road:road));
+      }
+    }
     final source = await _videoSourceService!.resolve(
       url, useLegacyParser: currentPlugin.useLegacyParser, offset: offset,
     );
+    return _openResolved(source,resolvedEpisode,session,playerController,switched);
+  }
+
+  Future<PlaybackInitParams> _openResolved(
+    VideoSource source, EpisodeRef resolvedEpisode, AsyncSession session,
+    PlayerController playerController, bool switched,
+  ) async {
+    final road = resolvedEpisode.roadIndex;
     if (session.isStale) throw const VideoSourceCancelledException();
     if (switched) {
       _applyResolvedSelection(resolvedEpisode);
@@ -816,6 +885,12 @@ abstract class _VideoPageController with Store implements Disposable {
   /// Called by Modular when the '/video' route scope is disposed.
   @override
   void dispose() {
+    _dropPreparation();
+    if (_next!=null) {
+      MeteredNetworkService.transport.removeListener(_dropPreparation);
+      MeteredNetworkService.listenable.removeListener(_dropPreparation);
+      _lifecycle?.dispose();
+    }
     unawaited(fullscreen.close());
     _playbackSessions.cancel();
     _danmakuSessions.cancel();

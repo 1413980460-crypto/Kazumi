@@ -87,7 +87,10 @@ class FoldInfoLayout extends StatelessWidget {
               )),
               Padding(padding: const EdgeInsets.fromLTRB(16,8,16,14),
                 child: Column(crossAxisAlignment:CrossAxisAlignment.stretch, children: [
-                  SizedBox(height:44, child:collect),
+                  FilledButtonTheme(data:FilledButtonThemeData(
+                    style:FilledButton.styleFrom(backgroundColor:colors.secondaryContainer,
+                      foregroundColor:colors.onSecondaryContainer)),
+                    child:SizedBox(height:44, child:collect)),
                   const SizedBox(height:8),
                   FilledButton.icon(onPressed:onPlay,icon:const Icon(Icons.play_arrow_rounded),
                     label:const Text('开始观看'),style:FilledButton.styleFrom(minimumSize:const Size(0,46))),

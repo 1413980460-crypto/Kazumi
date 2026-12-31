@@ -246,6 +246,11 @@ class SettingsKeys {
     true,
     group: SettingGroup.player,
   );
+  static const prepareNextOnWifi = SettingKey<bool>(
+    'prepareNextOnWifi',
+    false,
+    group: SettingGroup.player,
+  );
   static const autoPlayNext = SettingKey<bool>(
     _SettingBoxKey.autoPlayNext,
     true,
@@ -633,6 +638,7 @@ class SettingsKeys {
     mobileSourceProbeMode,
     autoPlay,
     autoPlayNext,
+    prepareNextOnWifi,
     playResume,
     showPlayerError,
     oledEnhance,

@@ -10,12 +10,14 @@ class PlayerContentTabs extends StatelessWidget {
     required this.onEpisodesSelected,
     this.onClose,
     this.onSwitchSource,
+    this.onTabletop,
   });
 
   final TabController controller;
   final VoidCallback onEpisodesSelected;
   final VoidCallback? onClose;
   final VoidCallback? onSwitchSource;
+  final VoidCallback? onTabletop;
 
   @override
   Widget build(BuildContext context) {
@@ -45,6 +47,14 @@ class PlayerContentTabs extends StatelessWidget {
                     },
                   ),
                 ),
+                if (onTabletop != null && !hasClose && constraints.maxWidth >= 480) ...[
+                  const SizedBox(width: 12),
+                  FilledButton.tonalIcon(
+                    onPressed: onTabletop,
+                    icon: const Icon(Icons.laptop_rounded, size: 18),
+                    label: const Text('悬停'),
+                  ),
+                ],
                 if (onSwitchSource != null)
                   IconButton(
                     tooltip: '换源看本集',

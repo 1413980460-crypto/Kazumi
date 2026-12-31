@@ -8,12 +8,27 @@ bool useSplitPlayer(BuildContext context, Size window) =>
 
 typedef VideoPlayerLayout = ({bool fillsWindow, bool hasSidePanel});
 
+bool _isFold(ui.DisplayFeature feature) =>
+    feature.type == ui.DisplayFeatureType.fold ||
+    feature.type == ui.DisplayFeatureType.hinge;
+
+/// The 18 Fold's crease runs across its *portrait* inner display. Keep
+/// the side-by-side player breakpoint separate from the folding posture.
+bool canUseTabletop(BuildContext context) {
+  if (!useTabletLayout(context)) return false;
+  final size = MediaQuery.sizeOf(context);
+  return !MediaQuery.displayFeaturesOf(context).any((feature) =>
+      _isFold(feature) &&
+      feature.bounds.height >= size.height * .8 &&
+      feature.bounds.height > feature.bounds.width);
+}
+
 /// Only a horizontal, half-open feature spanning the active window can
 /// safely separate controls from the video. Ignore cutouts and flat folds.
 Rect? horizontalFold(Size size, List<ui.DisplayFeature> features) {
   for (final feature in features) {
     final r=feature.bounds;
-    if ((feature.type==ui.DisplayFeatureType.fold || feature.type==ui.DisplayFeatureType.hinge) &&
+    if (_isFold(feature) &&
         feature.state==ui.DisplayFeatureState.postureHalfOpened &&
         r.width>=size.width*.8 && r.height<r.width && r.top>=size.height*.32 &&
         r.bottom<=size.height*.68) return r;
@@ -48,10 +63,16 @@ class VideoPageLayout extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, constraints) {
-      final split = !fullscreen && !isPip && useSplitPlayer(context, constraints.biggest);
-      final hinge = split ? horizontalFold(MediaQuery.sizeOf(context),
-          MediaQuery.displayFeaturesOf(context)) : null;
-      final folded = split && tabletopControls != null && (tabletop ?? hinge != null);
+      final embedded = !fullscreen && !isPip;
+      final window = MediaQuery.sizeOf(context);
+      final eligible = embedded && tabletopControls != null &&
+          constraints.maxWidth >= 560 && constraints.maxHeight >= 480 &&
+          canUseTabletop(context);
+      final hinge = eligible
+          ? horizontalFold(window, MediaQuery.displayFeaturesOf(context))
+          : null;
+      final folded = eligible && (tabletop ?? hinge != null);
+      final split = folded || (embedded && useSplitPlayer(context, constraints.biggest));
       final topInset = MediaQuery.paddingOf(context).top;
       final fillsWindow = fullscreen || isPip ||
           (!split && constraints.maxWidth > constraints.maxHeight);
@@ -64,9 +85,14 @@ class VideoPageLayout extends StatelessWidget {
         child: LayoutBuilder(builder: (context, bounds) {
           final pane = split ? (bounds.maxWidth * .36).clamp(284.0, 384.0) : 0.0;
           final width = bounds.maxWidth - pane;
-          final seam = hinge == null ? bounds.maxHeight/2 : hinge.top - topInset;
-          final lower = folded ? (seam + (hinge?.height ?? 0) + 4).clamp(0.0, bounds.maxHeight) : 0.0;
-          final height = folded ? (seam-4).clamp(0.0,bounds.maxHeight) :
+          // Both display features and the manual fallback are in window
+          // coordinates. SafeArea moves the stack's origin below the status
+          // bar, so centering within the stack would cross the crease.
+          const clearance = 8.0;
+          final seam = (hinge?.top ?? window.height / 2) - topInset;
+          final lower = folded ? (seam + (hinge?.height ?? 0) + clearance)
+              .clamp(0.0, bounds.maxHeight) : 0.0;
+          final height = folded ? (seam - clearance).clamp(0.0,bounds.maxHeight) :
               fillsWindow ? bounds.maxHeight :
               (width * 9 / 16).clamp(0.0, bounds.maxHeight);
           // Preserve both subtrees when folding, even when a different
