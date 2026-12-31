@@ -54,9 +54,12 @@ abstract class _PlayerDebugController with Store {
     await playerLogSubscription?.cancel();
     if (!isCurrentPlayer(player)) return;
     playerLogSubscription = player.stream.log.listen((event) {
-      playerLog.add(event.toString());
+      // Keep the details sheet bounded, even on a noisy, long-running stream.
+      final line = event.toString();
+      if (playerLog.length >= 512) playerLog.removeRange(0, 64);
+      playerLog.add(line);
       if (playerDebugMode) {
-        KazumiLogger().i("MPV: ${event.toString()}", forceLog: true);
+        KazumiLogger().i("MPV: $line", forceLog: true);
       }
     });
     await playerWidthSubscription?.cancel();

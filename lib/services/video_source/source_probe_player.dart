@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/scheduler.dart';
 import 'package:kazumi/plugins/plugins.dart';
 import 'package:kazumi/services/network/proxy_utils.dart';
 import 'package:kazumi/services/network/system_proxy_service.dart';
 import 'package:kazumi/services/platform/platform_environment_service.dart';
+import 'package:kazumi/services/platform/xring_o3.dart';
 import 'package:kazumi/services/player/playback_startup.dart';
 import 'package:kazumi/services/plugin/rule_engine_models.dart'
     show RuleCancelToken;
@@ -13,6 +15,17 @@ import 'package:kazumi/services/video_source/video_source_service.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+// Each first-frame probe owns a short-lived demuxer. Keep the compressed
+// packets in its existing 2 MiB window and avoid per-probe disk cache files.
+const firstFrameOptions = {
+  'cache-on-disk': 'no',
+  'cache-secs': '1',
+  'demuxer-max-back-bytes': '0',
+  'demuxer-donate-buffer': 'no',
+  // Limit the software decoder fallback when several probes run together.
+  'vd-lavc-threads': '2',
+};
+
 /// No player page, audio output, history, or shared playback state.
 Future<Duration> probeFirstFrame(
   Plugin plugin,
@@ -20,6 +33,7 @@ Future<Duration> probeFirstFrame(
   RuleCancelToken token, {
   int startAtSeconds = 0,
 }) async {
+  if (token.isCancelled) throw const VideoSourceCancelledException();
   final timer = Stopwatch()..start();
   final player = Player(
     configuration: PlayerConfiguration(
@@ -62,7 +76,17 @@ Future<Duration> probeFirstFrame(
         androidAttachSurfaceAfterVideoParameters: false,
       ),
     );
+    // media_kit attaches the output in a post-frame callback. A silent probe
+    // can start while the UI is completely idle, especially on resume.
+    SchedulerBinding.instance.ensureVisualUpdate();
     await native.setProperty('ao', 'null');
+    if (XRingO3.active) {
+      for (final option in firstFrameOptions.entries) {
+        check();
+        await native.setProperty(option.key, option.value);
+      }
+    }
+    check();
     await player.setAudioTrack(AudioTrack.no());
     await player.setVolume(0);
     if (GStorage.getSetting(SettingsKeys.proxyEnable)) {
@@ -87,7 +111,10 @@ Future<Duration> probeFirstFrame(
       Media(source.url,
           start: startAtSeconds > 0 ? Duration(seconds: startAtSeconds) : null,
           httpHeaders: plugin.buildHttpHeaders()),
+      // mpv can paint a paused first frame without continuing playback.
+      play: !XRingO3.active,
     );
+    check();
     await video.waitUntilFirstFrameRendered;
     // Android may signal when the texture is resized. Also require a current
     // frame in mpv's video output. Audio position and metadata aren't proof.

@@ -3,7 +3,9 @@ import 'package:kazumi/bean/dialog/dialog_helper.dart';
 import 'package:kazumi/bean/settings/settings_list.dart';
 import 'package:kazumi/bean/widget/split_list_row.dart';
 import 'package:kazumi/services/network/metered_network_service.dart';
+import 'package:kazumi/services/platform/xring_o3.dart';
 import 'package:kazumi/services/player/low_memory_mode.dart';
+import 'package:kazumi/services/player/playback_cache_policy.dart';
 
 class LowMemoryModeSettingsTile extends StatelessWidget {
   const LowMemoryModeSettingsTile({super.key});
@@ -14,7 +16,9 @@ class LowMemoryModeSettingsTile extends StatelessWidget {
       return SettingsTile(
         title: const Text('低内存模式'),
         description: mode == LowMemoryMode.auto
-            ? Text(isMetered ? '已自动开启' : '已自动关闭')
+            ? Text(XRingO3.active
+                ? mode.statusDescription(isMetered)
+                : isMetered ? '已自动开启' : '已自动关闭')
             : null,
         value: Text(mode.label),
         trailing: const Icon(Icons.arrow_drop_down_rounded),
@@ -153,12 +157,18 @@ extension _ModePresentation on LowMemoryMode {
       };
 
   String get description => switch (this) {
-        LowMemoryMode.auto => '移动数据自动开启，WLAN / 有线网络自动关闭',
+        LowMemoryMode.auto => XRingO3.active
+            ? '移动数据减少缓存，WLAN / 有线网络按需预读'
+            : '移动数据自动开启，WLAN / 有线网络自动关闭',
         LowMemoryMode.always => '所有网络均减少缓存，降低内存占用',
         LowMemoryMode.never => '使用完整缓存，移动数据下也不自动开启',
       };
 
   String statusDescription(bool isMetered) => switch (this) {
+        LowMemoryMode.auto when XRingO3.active =>
+          isMetered
+              ? '玄戒 O3 · 移动数据预读约 ${PlaybackCachePlan.limited.seconds} 秒'
+              : '玄戒 O3 · 按需预读约 ${PlaybackCachePlan.balanced.seconds} 秒',
         LowMemoryMode.auto =>
           isMetered ? '已自动开启 · 移动数据下减少缓存' : '已自动关闭 · 非移动网络使用完整缓存',
         LowMemoryMode.always => '已手动开启 · 所有网络均减少缓存',

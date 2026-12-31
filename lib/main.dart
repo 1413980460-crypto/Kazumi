@@ -22,6 +22,7 @@ import 'package:kazumi/utils/device.dart';
 import 'package:kazumi/services/platform/desktop_window_config.dart';
 import 'package:kazumi/services/platform/msix_path_provider.dart';
 import 'package:kazumi/services/platform/webview_feature_service.dart';
+import 'package:kazumi/services/platform/xring_o3.dart';
 import 'package:kazumi/bean/dialog/dialog_helper.dart';
 import 'package:kazumi/navigation.dart';
 
@@ -41,6 +42,13 @@ void main() async {
   }
 
   if (Platform.isAndroid) {
+    if (XRingO3.active) {
+      // Bound retained thumbnails without resizing visible images.
+      final cache = PaintingBinding.instance.imageCache;
+      const limit = 64 * 1024 * 1024;
+      if (cache.maximumSizeBytes > limit) cache.maximumSizeBytes = limit;
+      debugPrint('XRing O3: image cache limit ${cache.maximumSizeBytes} B');
+    }
     await WebViewFeatureService.initialize();
   }
 

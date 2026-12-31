@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
 import 'package:kazumi/bean/dialog/dialog_helper.dart';
 import 'package:kazumi/pages/player/controller/player_debug_controller.dart';
@@ -13,12 +14,12 @@ import 'package:kazumi/utils/constants.dart';
 import 'package:kazumi/services/logging/logger.dart';
 import 'package:kazumi/services/network/proxy_utils.dart';
 import 'package:kazumi/services/network/system_proxy_service.dart';
+import 'package:kazumi/services/platform/xring_o3.dart';
 import 'package:kazumi/services/player/playback_cache_policy.dart';
 import 'package:kazumi/services/player/player_error_mapper.dart';
 import 'package:kazumi/services/player/playback_startup.dart';
 import 'package:kazumi/services/storage/storage.dart';
 import 'package:kazumi/services/video_source/video_source_format.dart';
-import 'package:kazumi/utils/async_serial_queue.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:mobx/mobx.dart';
@@ -91,9 +92,6 @@ abstract class _PlayerPlaybackController with Store {
 
   // Positions of whichever player is current.
   Stream<Duration> get positionStream => _positions.stream;
-
-  final AsyncSerialQueue _prefetchWrites = AsyncSerialQueue();
-  bool _prefetchSuspendWanted = false;
 
   bool hAenable = true;
   late String hardwareDecoder;
@@ -251,35 +249,25 @@ abstract class _PlayerPlaybackController with Store {
   /// Android blocks network access for backgrounded apps; a prefetching
   /// demuxer then burns through ffmpeg's reconnect/segment retries and marks
   /// the stream EOF, leaving playback permanently stuck once foregrounded.
-  /// Suspending zeroes the readahead window so no new requests are issued
-  /// while buffered data stays available; restore values are mpv defaults,
-  /// which media_kit leaves untouched. Writes are serialized and apply the
-  /// latest requested state, so rapid lifecycle flips cannot reorder.
+  /// Resume using the current network policy, keeping buffered data available.
   Future<void> setPrefetchSuspended(bool suspended) async {
-    if (!Platform.isAndroid) {
-      return;
+    if (Platform.isAndroid) await cachePolicy.setPrefetchSuspended(suspended);
+  }
+
+  // Read the decoder actually in use once. The selected mode may be auto-safe
+  // even if a particular stream had to fall back to software decoding.
+  Future<void> _logDecoder(Player player) async {
+    try {
+      final native = player.platform as NativePlayer;
+      final decoder = await native.getProperty('hwdec-current');
+      if (!isCurrentPlayer(player)) return;
+      final seconds = await native.getProperty('cache-secs');
+      if (isCurrentPlayer(player)) {
+        KazumiLogger().i('XRing O3: hwdec=$decoder cache-secs=$seconds');
+      }
+    } catch (_) {
+      // Optional diagnostics must never delay playback or trigger a retry.
     }
-    _prefetchSuspendWanted = suspended;
-    await _prefetchWrites.run(() async {
-      final wanted = _prefetchSuspendWanted;
-      final player = mediaPlayer;
-      if (player == null) {
-        return;
-      }
-      try {
-        final pp = player.platform as NativePlayer;
-        await pp.setProperty('cache-secs', wanted ? '0' : '36000');
-        if (!isCurrentPlayer(player)) {
-          return;
-        }
-        await pp.setProperty('demuxer-readahead-secs', wanted ? '0' : '1');
-      } catch (e) {
-        KazumiLogger().w(
-          'PlayerController: failed to ${wanted ? 'suspend' : 'resume'} demuxer prefetch',
-          error: e,
-        );
-      }
-    });
   }
 
   Future<Player?> createVideoController(
@@ -319,10 +307,15 @@ abstract class _PlayerPlaybackController with Store {
       return null;
     }
     _ownedPlayer = candidate;
+    var reportDecoder = XRingO3.active;
     player.stream.position.listen((position) {
       if (isCurrentPlayer(player)) {
         candidate.startup.position(position);
         _positions.add(position);
+        if (reportDecoder && position > Duration(seconds: offset)) {
+          reportDecoder = false;
+          unawaited(_logDecoder(player));
+        }
       }
     });
     cachePolicy.startWatching();
@@ -441,6 +434,9 @@ abstract class _PlayerPlaybackController with Store {
           androidAttachSurfaceAfterVideoParameters: false,
         ),
       );
+      // A source switch can happen while the controls and page are idle.
+      // Let media_kit complete its post-frame surface attachment.
+      SchedulerBinding.instance.ensureVisualUpdate();
       player.setPlaylistMode(PlaylistMode.none);
       if (!isCurrentPlayer(player)) {
         return await _discardIfNotCurrent(candidate);
